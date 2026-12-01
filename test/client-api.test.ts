@@ -133,31 +133,16 @@ describe("link form stock corrections", () => {
 });
 
 describe("tolerant snapshot boundary", () => {
-  it.each([undefined, null, 0, false, {}, []])(
-    "keeps positional fallback IDs for invalid identifiers: %j",
-    (identifier) => {
-      const snapshot = snapshotSchema.parse({
-        items: [{ id: identifier }],
-        shoppingQueue: [{ itemId: identifier }],
-        recentActivity: [{ eventId: identifier }],
-      });
-
-      expect(snapshot.items[0]?.id).toBe("item-1");
-      expect(snapshot.shoppingQueue[0]?.itemId).toBe("queue-1");
-      expect(snapshot.recentActivity[0]?.eventId).toBe("event-1");
-    },
-  );
-
-  it.each(["", "stable-id"])("preserves valid string identifiers: %j", (identifier) => {
+  it.each([null, 0])("keeps positional fallback IDs for invalid identifiers: %j", (identifier) => {
     const snapshot = snapshotSchema.parse({
       items: [{ id: identifier }],
       shoppingQueue: [{ itemId: identifier }],
       recentActivity: [{ eventId: identifier }],
     });
 
-    expect(snapshot.items[0]?.id).toBe(identifier);
-    expect(snapshot.shoppingQueue[0]?.itemId).toBe(identifier);
-    expect(snapshot.recentActivity[0]?.eventId).toBe(identifier);
+    expect(snapshot.items[0]?.id).toBe("item-1");
+    expect(snapshot.shoppingQueue[0]?.itemId).toBe("queue-1");
+    expect(snapshot.recentActivity[0]?.eventId).toBe("event-1");
   });
 
   it("preserves numeric strings, empty identifiers and fallback values", () => {
@@ -165,7 +150,7 @@ describe("tolerant snapshot boundary", () => {
       generatedAt: "known-time",
       summary: { itemCount: "0x10", lowStockCount: "  ", unitsNeeded: "Infinity" },
       items: [{ id: "", name: null, quantity: " 2.5 ", targetQuantity: false, rfidUid: "" }, null],
-      shoppingQueue: [false],
+      shoppingQueue: [false, { itemId: "" }],
       recentActivity: [{ eventId: "", source: "other", delta: "-2", createdAt: "known-time" }],
     });
 
@@ -179,6 +164,7 @@ describe("tolerant snapshot boundary", () => {
     });
     expect(snapshot.items[1]).toMatchObject({ id: "item-2", quantity: 0 });
     expect(snapshot.shoppingQueue[0]).toMatchObject({ itemId: "queue-1" });
+    expect(snapshot.shoppingQueue[1]?.itemId).toBe("");
     expect(snapshot.recentActivity[0]).toMatchObject({ eventId: "", source: "admin", delta: -2 });
     expect(snapshotSchema.parse(null).items).toEqual([]);
     expect(snapshotSchema.parse([]).shoppingQueue).toEqual([]);

@@ -1,39 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
-import { motionSafeScrollBehavior, scrollDashboardToView } from "@/client/motion";
-import type { View } from "@/client/types";
+import { scrollDashboardToView } from "@/client/motion";
 
-type ScrollCall = { id: string; behavior: ScrollBehavior };
+afterEach(() => vi.unstubAllGlobals());
 
-describe("dashboard motion", () => {
-  it("uses instant scrolling when the user prefers reduced motion", () => {
-    expect(motionSafeScrollBehavior(true)).toBe("auto");
-    expect(motionSafeScrollBehavior(false)).toBe("smooth");
+it("scrolls to the desktop section or mobile page top with the browser's motion preference", () => {
+  const scrollIntoView = vi.fn();
+  const scrollTo = vi.fn();
+  const matchMedia = vi.fn((query: string) => ({ matches: query === "(width > 1024px)" }));
+
+  vi.stubGlobal("window", { matchMedia, scrollTo });
+  vi.stubGlobal("document", {
+    querySelector: (selector: string) =>
+      selector === "#activity-view" ? { scrollIntoView } : null,
   });
 
-  it("scrolls the unique view anchor on desktop and the page top on small screens", () => {
-    const desktop: ScrollCall[] = [];
-    const mobile: ScrollToOptions[] = [];
+  scrollDashboardToView("activity");
+  expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ behavior: "smooth", block: "start" });
+  expect(scrollTo).not.toHaveBeenCalled();
 
-    scrollDashboardToView("activity", {
-      isDesktop: true,
-      behavior: "auto",
-      getElementById: (id) => ({
-        scrollIntoView: (options) => {
-          desktop.push({ id, behavior: options?.behavior ?? "auto" });
-        },
-      }),
-    });
-
-    scrollDashboardToView("queue" satisfies View, {
-      isDesktop: false,
-      behavior: "auto",
-      scrollTo: (options) => {
-        mobile.push(options);
-      },
-    });
-
-    expect(desktop).toEqual([{ id: "activity-view", behavior: "auto" }]);
-    expect(mobile).toEqual([{ top: 0, behavior: "auto" }]);
-  });
+  matchMedia.mockImplementation((query) => ({
+    matches: query === "(prefers-reduced-motion: reduce)",
+  }));
+  scrollDashboardToView("activity");
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: "auto" });
+  expect(scrollIntoView).toHaveBeenCalledTimes(1);
 });

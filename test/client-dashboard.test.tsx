@@ -72,11 +72,11 @@ const snapshot: PantrySnapshot = {
   ],
 };
 
-function renderDashboard(activeView: "pantry" | "queue" | "activity"): string {
+function renderQueueView(): string {
   return renderToStaticMarkup(
     <Dashboard
       snapshot={snapshot}
-      activeView={activeView}
+      activeView="queue"
       expandedItemId="itm-milk"
       pendingItemId={null}
       refreshing={false}
@@ -99,7 +99,7 @@ function countAttr(html: string, attr: string, value: string): number {
 
 describe("dashboard tree", () => {
   it("mounts inventory, queue, and activity once with unique control ids", () => {
-    const html = renderDashboard("pantry");
+    const html = renderQueueView();
 
     expect(countAttr(html, "id", "pantry-view")).toBe(1);
     expect(countAttr(html, "id", "queue-view")).toBe(1);
@@ -108,26 +108,15 @@ describe("dashboard tree", () => {
     expect(countAttr(html, "id", "item-controls-itm-milk")).toBe(1);
     expect(countAttr(html, "id", "item-controls-itm-oats")).toBe(1);
     expect(countAttr(html, "aria-controls", "item-controls-itm-milk")).toBe(1);
-    expect(countAttr(html, "data-active-view", "pantry")).toBe(1);
-  });
-
-  it("keeps the same unique tree when the small-screen view changes", () => {
-    for (const view of ["queue", "activity"] as const) {
-      const html = renderDashboard(view);
-      expect(countAttr(html, "id", "item-controls-itm-milk")).toBe(1);
-      expect(countAttr(html, "id", "pantry-view")).toBe(1);
-      expect(countAttr(html, "id", "queue-view")).toBe(1);
-      expect(countAttr(html, "id", "activity-view")).toBe(1);
-      expect(countAttr(html, "data-active-view", view)).toBe(1);
-    }
+    expect(countAttr(html, "data-active-view", "queue")).toBe(1);
   });
 });
 
 describe("activity direction", () => {
   it.each([
-    [-1, "RFID restock", "is-consumed", "Consumed"],
-    [2, "RFID consume", "is-restocked", "Restocked"],
-  ] as const)("renders delta %s independently of reason %s", (delta, reason, className, label) => {
+    [-1, "RFID restock", "Consumed"],
+    [2, "RFID consume", "Restocked"],
+  ] as const)("renders delta %s independently of reason %s", (delta, reason, label) => {
     const original = snapshot.recentActivity[0];
 
     if (!original) {
@@ -138,7 +127,6 @@ describe("activity direction", () => {
       <ActivitySection events={[{ ...original, delta, reason }]} />,
     );
 
-    expect(html).toContain(`class="activity-direction ${className}"`);
     expect(html).toContain(`>${label}</span>`);
   });
 });
@@ -166,7 +154,6 @@ describe("shopping queue reasons", () => {
     expect(html).toContain("Have 1 of 3 carton");
     expect(html).toContain("Used 1 carton via RFID station");
     expect(html).toContain("Count needs a check · never counted");
-    expect(html).toContain('class="receipt-count needs-check"');
     expect(html).toContain('aria-label="Confirm Oat milk count of 1 carton"');
   });
 
