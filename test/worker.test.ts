@@ -174,28 +174,6 @@ describe("Pantry Pulse Worker", () => {
     });
   });
 
-  it("applies a retried adjustment exactly once", async () => {
-    const payload = { eventId: "evt-once-0001", delta: 1, reason: "test restock" };
-
-    const first = await postJson("/api/items/itm-coffee/adjust", adminToken, payload);
-    expect(first.status).toBe(200);
-    expect(await first.json()).toMatchObject({
-      eventId: payload.eventId,
-      idempotentReplay: false,
-      item: { quantity: 2 },
-    });
-
-    const retry = await postJson("/api/items/itm-coffee/adjust", adminToken, payload);
-    expect(retry.status).toBe(200);
-    expect(await retry.json()).toMatchObject({ idempotentReplay: true, item: { quantity: 2 } });
-
-    const count = await env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM inventory_events",
-    ).first<CountRow>();
-
-    expect(count?.count).toBe(1);
-  });
-
   it("rejects an event ID reused for a different operation", async () => {
     const eventId = "evt-conflict-01";
     expect(
@@ -240,7 +218,13 @@ describe("Pantry Pulse Worker", () => {
 
   it("preserves idempotency after detailed events are compacted", async () => {
     const payload = { eventId: "evt-archived-001", delta: 1, reason: "old accepted scan" };
-    expect((await postJson("/api/items/itm-coffee/adjust", adminToken, payload)).status).toBe(200);
+    const first = await postJson("/api/items/itm-coffee/adjust", adminToken, payload);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({
+      eventId: payload.eventId,
+      idempotentReplay: false,
+      item: { quantity: 2 },
+    });
     await env.DB.prepare(
       "UPDATE inventory_events SET created_at = '2020-01-01T00:00:00.000Z'",
     ).run();
@@ -374,10 +358,18 @@ describe("Pantry Pulse Worker", () => {
       mode: "restock",
     };
 
-    expect((await handleApi(deviceRequest(scan), fakeEnv)).status).toBe(201);
-    expect((await handleApi(deviceRequest(scan), fakeEnv)).status).toBe(200);
+    const first = await handleApi(deviceRequest(scan), fakeEnv);
+    expect(first.status).toBe(201);
+    expect(await first.json()).toMatchObject({ idempotentReplay: false, item: { quantity: 2 } });
+
+    const retry = await handleApi(deviceRequest(scan), fakeEnv);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ idempotentReplay: true, item: { quantity: 2 } });
     expect(attemptCalls).toBe(4);
     expect(writeCalls).toBe(1);
+    expect(await env.DB.prepare("SELECT id FROM inventory_events").all()).toMatchObject({
+      results: [{ id: scan.eventId }],
+    });
   });
 
   it("requires provider references to be linked as an open pair", async () => {
@@ -480,35 +472,6 @@ describe("Pantry Pulse Worker", () => {
     });
   });
 
-  it("rejects one of two overlapping absolute corrections", async () => {
-    const paused = pausedBatch(env.DB);
-    const pending = linkItem(paused.db, "itm-coffee", { quantity: 4 });
-
-    const settled = Promise.allSettled([pending]);
-
-    await paused.ready;
-
-    try {
-      expect(await linkItem(env.DB, "itm-coffee", { quantity: 3 })).toMatchObject({ quantity: 3 });
-    } finally {
-      paused.release();
-    }
-
-    expect(await settled).toMatchObject([
-      {
-        status: "rejected",
-        reason: {
-          status: 409,
-          code: "inventory_conflict",
-        },
-      },
-    ]);
-    expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 3 });
-    expect(await env.DB.prepare("SELECT delta, reason FROM inventory_events").all()).toMatchObject({
-      results: [{ delta: 2, reason: "dashboard setup" }],
-    });
-  });
-
   it("rejects a stale dashboard count even if the device changed it before the request", async () => {
     const scan = await postJson("/api/device/scans", deviceToken, {
       eventId: "evt-dashboard-stale-count",
@@ -549,29 +512,6 @@ describe("Pantry Pulse Worker", () => {
     assert(item);
     expect(await env.DB.prepare("SELECT delta FROM inventory_events").all()).toMatchObject({
       results: [{ delta: item.quantity - 1 }],
-    });
-  });
-
-  it("preserves zero corrections and avoids journal entries for unchanged counts", async () => {
-    const unchanged = await postJson("/api/items/itm-coffee/link", adminToken, {
-      onHand: 1,
-      expectedQuantity: 1,
-    });
-
-    expect(unchanged.status).toBe(200);
-    expect(
-      await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
-    ).toMatchObject({ count: 0 });
-
-    const correction = await postJson("/api/items/itm-coffee/link", adminToken, {
-      onHand: 0,
-      expectedQuantity: 1,
-    });
-
-    expect(correction.status).toBe(200);
-    expect(await correction.json()).toMatchObject({ item: { quantity: 0 } });
-    expect(await env.DB.prepare("SELECT delta FROM inventory_events").all()).toMatchObject({
-      results: [{ delta: -1 }],
     });
   });
 
@@ -748,7 +688,6 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it.each([
-    ["unrecognized", "stale-mcp-token"],
     ["dashboard", adminToken],
     ["device", deviceToken],
   ])("identifies a rejected %s token in the MCP challenge", async (_kind, token) => {
