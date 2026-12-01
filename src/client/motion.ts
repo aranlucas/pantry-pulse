@@ -1,6 +1,6 @@
 import type { View } from "./types";
 
-export const DESKTOP_LAYOUT_QUERY = "(min-width: 821px)";
+export const DESKTOP_LAYOUT_QUERY = "(width > 1024px)";
 
 export const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
