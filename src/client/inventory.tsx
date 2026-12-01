@@ -127,7 +127,7 @@ function InventoryRow({
           aria-valuemax={100}
           aria-valuenow={progress}
         >
-          <span className="progress-fill" style={{ width: `${progress}%` }} />
+          <span className="progress-fill" style={{ transform: `scaleX(${progress / 100})` }} />
         </div>
         <span className="stock-status">{low ? "Running low" : "On hand"}</span>
       </div>
