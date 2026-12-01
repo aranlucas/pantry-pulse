@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { quantityCorrection } from "@/client/link-form";
 import { snapshotSchema } from "@/client/snapshot";
+import { pantrySnapshotSchema } from "@/shared/pantry";
 
 const workerSnapshot = {
   generatedAt: "2026-09-17T00:00:00.000Z",
@@ -65,7 +66,7 @@ const workerSnapshot = {
       createdAt: "2026-09-16T00:00:00.000Z",
     },
   ],
-};
+} as const;
 
 describe("client snapshot contract", () => {
   it("maps Worker snapshot fields without aliases", () => {
@@ -207,5 +208,37 @@ describe("tolerant snapshot boundary", () => {
       countStatus: "needs_check",
       lastChange: null,
     });
+  });
+
+  it("rejects unknown enum values in the strict snapshot contract and falls back in the dashboard", () => {
+    const [line] = workerSnapshot.shoppingQueue;
+    const [activity] = workerSnapshot.recentActivity;
+
+    const payload = {
+      ...workerSnapshot,
+      shoppingQueue: [
+        {
+          ...line,
+          countStatus: "unknown",
+          lastChange: { ...line.lastChange, source: "other" },
+        },
+      ],
+      recentActivity: [{ ...activity, source: "other" }],
+    };
+
+    const errors = pantrySnapshotSchema.safeParse(payload).error?.issues.map(({ path }) => path);
+
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        ["shoppingQueue", 0, "countStatus"],
+        ["shoppingQueue", 0, "lastChange", "source"],
+        ["recentActivity", 0, "source"],
+      ]),
+    );
+
+    const snapshot = snapshotSchema.parse(payload);
+
+    expect(snapshot.shoppingQueue[0]).toEqual({ ...line, countStatus: "needs_check" });
+    expect(snapshot.recentActivity[0]).toEqual(activity);
   });
 });

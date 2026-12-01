@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { countStatusSchema, inventorySourceSchema } from "../shared/pantry-enums";
 import type { PantrySnapshot } from "./types";
 
 const text = z.string().catch("");
@@ -34,7 +35,7 @@ const inventoryFields = z.object({
 
 const inventorySchema = inventoryFields.catch(() => inventoryFields.parse({}));
 
-const sourceSchema = z.enum(["admin", "device", "mcp"]).catch("admin");
+const sourceSchema = inventorySourceSchema.catch("admin");
 
 // Without a real delta and time there is no change to explain; show none instead.
 const lastChangeSchema = z
@@ -58,7 +59,7 @@ const shoppingFields = z.object({
   providerItemId: nullableText,
   countedAt: nullableText,
   // An unknown status must never claim the count was confirmed.
-  countStatus: z.enum(["counted", "needs_check"]).catch("needs_check"),
+  countStatus: countStatusSchema.catch("needs_check"),
   lastChange: lastChangeSchema,
 });
 

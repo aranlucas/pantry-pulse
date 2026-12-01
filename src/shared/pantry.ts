@@ -1,14 +1,11 @@
 import { z } from "zod";
+import { countStatusSchema, inventorySourceSchema } from "./pantry-enums";
 
 /**
  * A stated on-hand count older than this needs a fresh check. Two weeks keeps
  * one weekly restock review of slack and matches the roadmap's pilot window.
  */
 export const countCheckAfterDays = 14;
-
-const inventorySourceSchema = z.enum(["admin", "device", "mcp"]);
-
-const countStatusSchema = z.enum(["counted", "needs_check"]);
 
 export const itemSchema = z.object({
   id: z.string(),
