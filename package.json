@@ -24,6 +24,8 @@
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
     "agents": "0.34.0",
+    "cookie": "1.1.1",
+    "jose": "6.2.15",
     "lucide-react": "1.78.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -62,5 +64,12 @@
   "engines": {
     "node": ">=24.8.0"
   },
-  "packageManager": "pnpm@12.16.1"
+  "packageManager": "pnpm@12.16.1",
+  "reactDoctor": {
+    "ignore": {
+      "files": [
+        ".cloudflare/output/**"
+      ]
+    }
+  }
 }

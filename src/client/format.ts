@@ -1,7 +1,16 @@
 import type { ActivityEvent, ShoppingItem } from "./types";
 
+const quantityFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+
+const activityDateFormatter = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 export function formatNumber(value: number): string {
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value);
+  return quantityFormatter.format(value);
 }
 
 export function formatQuantity(value: number, unit: string): string {
@@ -41,12 +50,7 @@ export function formatDate(value: string): string {
     return "Unknown time";
   }
 
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
+  return activityDateFormatter.format(date);
 }
 
 export function errorMessage(cause: unknown, fallback: string): string {
