@@ -1,4 +1,10 @@
-import { fetchSnapshot, openSession, tabHeaders, type DashboardCredential } from "./api";
+import {
+  fetchSnapshot,
+  isAuthError,
+  openSession,
+  tabHeaders,
+  type DashboardCredential,
+} from "./api";
 import { errorMessage } from "./format";
 import type { PantrySnapshot } from "./types";
 
@@ -22,6 +28,8 @@ export function rememberTab(tabId: string | null): void {
     } else {
       window.sessionStorage.setItem(tabKey, tabId);
     }
+
+    window.sessionStorage.removeItem(legacyKey);
   } catch {
     // The current page can still use its session if storage is disabled.
   }
@@ -36,6 +44,8 @@ export async function unlockPantry(token: string): Promise<ReadySession> {
     return { phase: "ready", tabId, credential: tabHeaders(tabId), snapshot };
   }
 
+  rememberTab(null);
+
   return { phase: "ready", tabId, credential: token, snapshot };
 }
 
@@ -46,7 +56,6 @@ export async function restoreSession(): Promise<InitialSession> {
   try {
     tabId = window.sessionStorage.getItem(tabKey);
     legacyToken = window.sessionStorage.getItem(legacyKey);
-    window.sessionStorage.removeItem(legacyKey);
   } catch {
     return { phase: "locked" };
   }
@@ -55,6 +64,10 @@ export async function restoreSession(): Promise<InitialSession> {
     if (tabId) {
       const credential = tabHeaders(tabId);
       const snapshot = await fetchSnapshot(credential);
+
+      if (legacyToken) {
+        rememberTab(tabId);
+      }
 
       return { phase: "ready", tabId, credential, snapshot };
     }
@@ -65,7 +78,9 @@ export async function restoreSession(): Promise<InitialSession> {
 
     return { phase: "locked" };
   } catch (cause) {
-    rememberTab(null);
+    if (isAuthError(cause)) {
+      rememberTab(null);
+    }
 
     return { phase: "locked", error: errorMessage(cause, "Could not reopen the pantry.") };
   }

@@ -49,23 +49,29 @@ describe("count confirmation request", () => {
   });
 });
 
+function stubBrowserSession(savedKey: string, savedValue: string) {
+  const storage = new Map([[savedKey, savedValue]]);
+  vi.stubGlobal("window", {
+    setTimeout,
+    clearTimeout,
+    isSecureContext: true,
+    sessionStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    },
+  });
+  vi.stubGlobal("navigator", { cookieEnabled: true });
+
+  return storage;
+}
+
 describe("dashboard session upgrade", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("exchanges the legacy token once and restores subsequent reloads using the tab identifier", async () => {
     const tabId = crypto.randomUUID();
-    const storage = new Map([["pantry-pulse-admin-token", "previous-admin-token"]]);
-    vi.stubGlobal("window", {
-      setTimeout,
-      clearTimeout,
-      isSecureContext: true,
-      sessionStorage: {
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => storage.set(key, value),
-        removeItem: (key: string) => storage.delete(key),
-      },
-    });
-    vi.stubGlobal("navigator", { cookieEnabled: true });
+    const storage = stubBrowserSession("pantry-pulse-admin-token", "previous-admin-token");
 
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -87,5 +93,52 @@ describe("dashboard session upgrade", () => {
     const headers = new Headers(reload?.headers);
     expect(headers.get("X-Pantry-Tab")).toBe(tabId);
     expect(headers.has("Authorization")).toBe(false);
+  });
+
+  it("retries a legacy exchange after a station outage on the next reload", async () => {
+    const tabId = crypto.randomUUID();
+    const storage = stubBrowserSession("pantry-pulse-admin-token", "previous-admin-token");
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ tabId, snapshot: {} }));
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await restoreSession()).toMatchObject({ phase: "locked" });
+    expect(storage.get("pantry-pulse-admin-token")).toBe("previous-admin-token");
+    expect(await restoreSession()).toMatchObject({ phase: "ready", tabId });
+    expect(storage.has("pantry-pulse-admin-token")).toBe(false);
+  });
+
+  it("restores the same tab on reload after a network failure", async () => {
+    const tabId = crypto.randomUUID();
+    const storage = stubBrowserSession("pantry-pulse-tab", tabId);
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce(Response.json({}));
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await restoreSession()).toMatchObject({ phase: "locked" });
+    expect(storage.get("pantry-pulse-tab")).toBe(tabId);
+    expect(await restoreSession()).toMatchObject({ phase: "ready", tabId });
+  });
+
+  it.each([
+    ["pantry-pulse-tab", 401],
+    ["pantry-pulse-admin-token", 403],
+  ] as const)("forgets rejected %s credentials on HTTP %i", async (key, status) => {
+    const storage = stubBrowserSession(key, crypto.randomUUID());
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({}, { status }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await restoreSession()).toMatchObject({ phase: "locked" });
+    expect(storage.has(key)).toBe(false);
+    expect(await restoreSession()).toEqual({ phase: "locked" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,7 +2,7 @@ import { parseSetCookie, stringifyCookie } from "cookie";
 import { z } from "zod";
 
 import { SELF, env } from "cloudflare:test";
-import { assert, beforeEach, describe, expect, it } from "vitest";
+import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleApi } from "@/server/http";
 import { applyAdjustment, getItem, linkItem, pruneInventoryEvents } from "@/server/repository";
 import { pantrySnapshotSchema } from "@/shared/pantry";
@@ -207,6 +207,40 @@ describe("Pantry Pulse Worker", () => {
       path: issued.path,
       maxAge: 0,
     });
+  });
+
+  it("rejects a dashboard session after its 24-hour lifetime", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+
+    try {
+      vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+
+      const opened = await handleApi(
+        new Request("https://example.test/api/session", {
+          method: "POST",
+          headers: authorization(adminToken),
+        }),
+        env,
+      );
+
+      const { tabId } = z.object({ tabId: z.uuidv4() }).parse(await opened.json());
+      const issued = parseSetCookie(z.string().parse(opened.headers.get("Set-Cookie")));
+
+      const headers = {
+        Cookie: stringifyCookie({ [issued.name]: issued.value }),
+        "X-Pantry-Tab": tabId,
+      };
+
+      const snapshot = () =>
+        handleApi(new Request("https://example.test/api/snapshot", { headers }), env);
+
+      vi.setSystemTime(new Date("2026-12-02T09:59:59Z"));
+      expect((await snapshot()).status).toBe(200);
+      vi.setSystemTime(new Date("2026-12-02T10:00:00Z"));
+      expect((await snapshot()).status).toBe(401);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps health public and inventory private", async () => {
