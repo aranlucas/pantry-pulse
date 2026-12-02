@@ -30,10 +30,16 @@ const parsedJson = z.string().transform((text) => {
 
 const ignoredResponse = z.unknown().transform(() => {});
 
+export type DashboardCredential = string | Headers;
+
+export function tabHeaders(tabId: string): Headers {
+  return new Headers({ "X-Pantry-Tab": tabId });
+}
+
 type JsonRequestInit = Pick<RequestInit, "body" | "method">;
 
 async function requestJson<T>(
-  token: string,
+  credential: DashboardCredential,
   path: string,
   schema: z.ZodType<T>,
   init: JsonRequestInit = {},
@@ -42,10 +48,11 @@ async function requestJson<T>(
   const timeout = window.setTimeout(() => controller.abort(), 12_000);
 
   try {
-    const headers = new Headers({
-      Accept: "application/json",
-      Authorization: `Bearer ${token}`,
-    });
+    const headers = new Headers(
+      credential instanceof Headers ? credential : { Authorization: `Bearer ${credential}` },
+    );
+
+    headers.set("Accept", "application/json");
 
     if (init.body) {
       headers.set("Content-Type", "application/json");
@@ -57,19 +64,8 @@ async function requestJson<T>(
       headers,
     });
 
-    const text = await response.text();
-
-    const payload = response.ok
-      ? parsedJson.parse(text)
-      : (() => {
-          try {
-            return parsedJson.parse(text);
-          } catch {
-            return null;
-          }
-        })();
-
     if (!response.ok) {
+      const payload: unknown = await response.json().catch(() => null);
       const body = errorEnvelope.parse(payload);
       const nestedError = nestedErrorSchema.parse(body.error);
 
@@ -86,7 +82,7 @@ async function requestJson<T>(
       throw new ApiError(message, response.status);
     }
 
-    return schema.parse(payload);
+    return schema.parse(parsedJson.parse(await response.text()));
   } catch (error) {
     if (error instanceof ApiError) {
       throw error;
@@ -113,23 +109,46 @@ function createEventId(): string {
   return `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-export function fetchSnapshot(token: string): Promise<PantrySnapshot> {
-  return requestJson(token, "/api/snapshot", snapshotSchema);
+const sessionSchema = z.object({ tabId: z.uuidv4(), snapshot: snapshotSchema });
+
+export function openSession(token: string) {
+  return requestJson(token, "/api/session", sessionSchema, { method: "POST" });
 }
 
-export async function adjustItem(token: string, itemId: string, delta: number): Promise<void> {
-  await requestJson(token, `/api/items/${encodeURIComponent(itemId)}/adjust`, ignoredResponse, {
-    method: "POST",
-    body: JSON.stringify({
-      delta,
-      eventId: createEventId(),
-      reason: "manual adjustment",
-    }),
-  });
+export function closeSession(tabId: string): Promise<void> {
+  return requestJson(tabHeaders(tabId), "/api/session", ignoredResponse, { method: "DELETE" });
 }
 
-export async function linkItem(token: string, itemId: string, input: LinkItemInput): Promise<void> {
-  await requestJson(token, `/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
+export function fetchSnapshot(credential: DashboardCredential): Promise<PantrySnapshot> {
+  return requestJson(credential, "/api/snapshot", snapshotSchema);
+}
+
+export async function adjustItem(
+  credential: DashboardCredential,
+  itemId: string,
+  delta: number,
+): Promise<void> {
+  await requestJson(
+    credential,
+    `/api/items/${encodeURIComponent(itemId)}/adjust`,
+    ignoredResponse,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        delta,
+        eventId: createEventId(),
+        reason: "manual adjustment",
+      }),
+    },
+  );
+}
+
+export async function linkItem(
+  credential: DashboardCredential,
+  itemId: string,
+  input: LinkItemInput,
+): Promise<void> {
+  await requestJson(credential, `/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
     method: "POST",
     body: JSON.stringify({
       rfidUid: input.rfidUid,
@@ -148,8 +167,12 @@ export async function linkItem(token: string, itemId: string, input: LinkItemInp
  * Record that the displayed on-hand count is correct without changing stock.
  * Sends only the compare-and-set count, so it can never touch tag or catalog links.
  */
-export async function confirmCount(token: string, itemId: string, quantity: number): Promise<void> {
-  await requestJson(token, `/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
+export async function confirmCount(
+  credential: DashboardCredential,
+  itemId: string,
+  quantity: number,
+): Promise<void> {
+  await requestJson(credential, `/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
     method: "POST",
     body: JSON.stringify({ onHand: quantity, expectedQuantity: quantity }),
   });

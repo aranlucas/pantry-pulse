@@ -1,31 +1,72 @@
-const TOKEN_STORAGE_KEY = "pantry-pulse-admin-token";
+import { fetchSnapshot, openSession, tabHeaders, type DashboardCredential } from "./api";
+import { errorMessage } from "./format";
+import type { PantrySnapshot } from "./types";
 
-export function readSessionToken(): string | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
+export type ReadySession = {
+  phase: "ready";
+  tabId: string;
+  credential: DashboardCredential;
+  snapshot: PantrySnapshot;
+};
 
+export type InitialSession = ReadySession | { phase: "locked"; error?: string };
+
+// The tab ID selects a session. Its signed proof is held in an HttpOnly cookie.
+const tabKey = "pantry-pulse-tab";
+const legacyKey = "pantry-pulse-admin-token";
+
+export function rememberTab(tabId: string | null): void {
   try {
-    const value = window.sessionStorage.getItem(TOKEN_STORAGE_KEY)?.trim();
-
-    return value === undefined || value === "" ? null : value;
+    if (tabId === null) {
+      window.sessionStorage.removeItem(tabKey);
+    } else {
+      window.sessionStorage.setItem(tabKey, tabId);
+    }
   } catch {
-    return null;
+    // The current page can still use its session if storage is disabled.
   }
 }
 
-export function writeSessionToken(token: string): void {
-  try {
-    window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-  } catch {
-    // Private browsing can disable sessionStorage. The in-memory token still works.
+export async function unlockPantry(token: string): Promise<ReadySession> {
+  const { tabId, snapshot } = await openSession(token);
+
+  if (navigator.cookieEnabled && window.isSecureContext) {
+    rememberTab(tabId);
+
+    return { phase: "ready", tabId, credential: tabHeaders(tabId), snapshot };
   }
+
+  return { phase: "ready", tabId, credential: token, snapshot };
 }
 
-export function clearSessionToken(): void {
+export async function restoreSession(): Promise<InitialSession> {
+  let tabId: string | null;
+  let legacyToken: string | null;
+
   try {
-    window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    tabId = window.sessionStorage.getItem(tabKey);
+    legacyToken = window.sessionStorage.getItem(legacyKey);
+    window.sessionStorage.removeItem(legacyKey);
   } catch {
-    // The access gate remains usable when storage is unavailable.
+    return { phase: "locked" };
+  }
+
+  try {
+    if (tabId) {
+      const credential = tabHeaders(tabId);
+      const snapshot = await fetchSnapshot(credential);
+
+      return { phase: "ready", tabId, credential, snapshot };
+    }
+
+    if (legacyToken) {
+      return await unlockPantry(legacyToken);
+    }
+
+    return { phase: "locked" };
+  } catch (cause) {
+    rememberTab(null);
+
+    return { phase: "locked", error: errorMessage(cause, "Could not reopen the pantry.") };
   }
 }

@@ -54,7 +54,7 @@ export function AccessGate({
             </button>
             <p className="session-note">
               <LockKeyhole size={15} strokeWidth={1.8} aria-hidden="true" />
-              Stored for this browser session only.
+              Your pantry stays unlocked in this tab.
             </p>
             {error ? (
               <p className="form-error" role="alert">

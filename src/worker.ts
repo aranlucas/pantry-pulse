@@ -1,11 +1,7 @@
 import { getMcpAccess } from "./server/auth";
 import { handleApi } from "./server/http";
 import { createPantryMcpHandler } from "./server/mcp";
-import {
-  assertDatabaseHealthy,
-  countEventTombstones,
-  pruneInventoryEvents,
-} from "./server/repository";
+import { assertDatabaseHealthy, pruneInventoryEvents } from "./server/repository";
 
 const contentSecurityPolicy = [
   "default-src 'self'",
@@ -55,8 +51,7 @@ function unauthorized(invalidToken: boolean): Response {
 }
 
 async function pruneAndReport(db: D1Database): Promise<void> {
-  const removed = await pruneInventoryEvents(db);
-  const tombstoneCount = await countEventTombstones(db);
+  const { removed, tombstoneCount } = await pruneInventoryEvents(db);
 
   // oxlint-disable-next-line no-console
   console.info("inventory event retention", { removed, retentionDays: 90, tombstoneCount });

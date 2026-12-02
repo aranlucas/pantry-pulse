@@ -68,6 +68,8 @@ type ItemLinkPatch = {
   targetQuantity?: number | null;
 };
 
+type RetentionReport = { removed: number; tombstoneCount: number };
+
 type CountRow = { count: number };
 
 type LatestChangeRow = ShoppingNeedChange & { itemId: string };
@@ -540,14 +542,17 @@ export async function assertDatabaseHealthy(db: D1Database): Promise<void> {
   await db.prepare("SELECT 1 AS healthy").first();
 }
 
-export async function pruneInventoryEvents(db: D1Database, retentionDays = 90): Promise<number> {
+export async function pruneInventoryEvents(
+  db: D1Database,
+  retentionDays = 90,
+): Promise<RetentionReport> {
   if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650) {
     throw new Error("Invalid inventory event retention period");
   }
 
   const cutoff = `-${retentionDays} days`;
 
-  const results = await db.batch([
+  const results = await db.batch<CountRow>([
     db
       .prepare(
         `INSERT OR IGNORE INTO event_tombstones
@@ -563,15 +568,11 @@ export async function pruneInventoryEvents(db: D1Database, retentionDays = 90): 
          WHERE julianday(created_at) < julianday('now', ?)`,
       )
       .bind(cutoff),
+    db.prepare("SELECT COUNT(*) AS count FROM event_tombstones"),
   ]);
 
-  return changes(batchResult(results, 1));
-}
-
-export async function countEventTombstones(db: D1Database): Promise<number> {
-  const result = await db
-    .prepare("SELECT COUNT(*) AS count FROM event_tombstones")
-    .first<CountRow>();
-
-  return result?.count ?? 0;
+  return {
+    removed: changes(batchResult(results, 1)),
+    tombstoneCount: batchResult(results, 2).results[0]?.count ?? 0,
+  };
 }

@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+import {
+  createDashboardSession,
+  expireDashboardCookie,
+  hasDashboardSession,
+  requestTabId,
+} from "./dashboard-session";
 import { hasAdminAccess, hasDeviceAccess } from "./auth";
 import {
   applyAdjustment,
@@ -187,8 +193,35 @@ async function route(request: Request, env: Cloudflare.Env): Promise<Response> {
     return json(result, result.idempotentReplay ? 200 : 201);
   }
 
-  if (!(await hasAdminAccess(request, env))) {
+  if (pathname === "/api/session" && request.method === "POST") {
+    if (!(await hasAdminAccess(request, env))) {
+      return unauthorized();
+    }
+
+    const [session, snapshot] = await Promise.all([
+      createDashboardSession(env.ADMIN_TOKEN),
+      getSnapshot(env.DB),
+    ]);
+
+    return json({ tabId: session.tabId, snapshot }, 200, { "Set-Cookie": session.cookie });
+  }
+
+  const allowed = request.headers.has("Authorization")
+    ? await hasAdminAccess(request, env)
+    : await hasDashboardSession(request, env.ADMIN_TOKEN);
+
+  if (!allowed) {
     return unauthorized();
+  }
+
+  if (pathname === "/api/session" && request.method === "DELETE") {
+    const tabId = requestTabId(request);
+
+    if (!tabId) {
+      return unauthorized();
+    }
+
+    return json({}, 200, { "Set-Cookie": expireDashboardCookie(tabId) });
   }
 
   if (pathname === "/api/snapshot" && request.method === "GET") {

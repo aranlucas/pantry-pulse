@@ -1,0 +1,197 @@
+import { useRef, useState, type ReactNode } from "react";
+
+import {
+  adjustItem,
+  confirmCount,
+  fetchSnapshot,
+  isAuthError,
+  linkItem,
+  type DashboardCredential,
+} from "./api";
+import { Dashboard } from "./dashboard";
+import { errorMessage } from "./format";
+import { LinkItemEditor } from "./link-item-editor";
+import { scrollDashboardToView } from "./motion";
+import type { InventoryItem, LinkItemInput, PantrySnapshot, ShoppingItem, View } from "./types";
+
+type OpenPantryProps = {
+  initialSnapshot: PantrySnapshot;
+  credential: DashboardCredential;
+  isCurrent: () => boolean;
+  onLock: (error?: string) => void;
+};
+
+export function OpenPantry({
+  initialSnapshot,
+  credential,
+  isCurrent,
+  onLock,
+}: OpenPantryProps): ReactNode {
+  const [snapshot, setSnapshot] = useState(initialSnapshot);
+  const [expandedItemId, setExpandedItemId] = useState(initialSnapshot.items[0]?.id ?? null);
+  const [pendingItemId, setPendingItemId] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<View>("pantry");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const revision = useRef(0);
+
+  function reportError(cause: unknown, message: string): void {
+    if (isAuthError(cause)) {
+      onLock(errorMessage(cause, "That token did not unlock this pantry."));
+    } else {
+      setError(message);
+    }
+  }
+
+  async function reload(failureMessage?: string): Promise<void> {
+    const request = ++revision.current;
+
+    try {
+      const next = await fetchSnapshot(credential);
+
+      if (!isCurrent() || request !== revision.current) {
+        return;
+      }
+
+      setSnapshot(next);
+      setExpandedItemId((id) =>
+        next.items.some((item) => item.id === id) ? id : (next.items[0]?.id ?? null),
+      );
+    } catch (cause) {
+      if (!isCurrent() || request !== revision.current) {
+        return;
+      }
+
+      reportError(cause, failureMessage ?? errorMessage(cause, "Could not refresh the pantry."));
+    }
+  }
+
+  async function refresh(): Promise<void> {
+    if (refreshing) {
+      return;
+    }
+
+    setRefreshing(true);
+    setError(null);
+
+    try {
+      await reload();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function updateCount(
+    itemId: string,
+    write: () => Promise<void>,
+    success: string,
+    failure: string,
+    refreshFailure: string,
+  ): Promise<void> {
+    if (pendingItemId) {
+      return;
+    }
+
+    revision.current += 1;
+    setPendingItemId(itemId);
+    setError(null);
+    setNotice(null);
+
+    try {
+      await write();
+
+      if (!isCurrent()) {
+        return;
+      }
+
+      setNotice(success);
+      await reload(refreshFailure);
+    } catch (cause) {
+      if (isCurrent()) {
+        reportError(cause, errorMessage(cause, failure));
+      }
+    } finally {
+      setPendingItemId(null);
+    }
+  }
+
+  function adjust(item: InventoryItem, delta: number): Promise<void> {
+    return updateCount(
+      item.id,
+      () => adjustItem(credential, item.id, delta),
+      `${item.name} ${delta > 0 ? "restocked" : "used"}.`,
+      "The pantry count could not be updated.",
+      "The count was saved, but the pantry could not refresh. Try again to refresh.",
+    );
+  }
+
+  function confirm(item: ShoppingItem): Promise<void> {
+    return updateCount(
+      item.itemId,
+      () => confirmCount(credential, item.itemId, item.quantity),
+      `${item.name} count confirmed.`,
+      "The count could not be confirmed.",
+      "The count was confirmed, but the pantry could not refresh. Try again to refresh.",
+    );
+  }
+
+  async function saveLink(itemId: string, input: LinkItemInput): Promise<void> {
+    revision.current += 1;
+    setError(null);
+
+    try {
+      await linkItem(credential, itemId, input);
+    } catch (cause) {
+      if (isCurrent() && isAuthError(cause)) {
+        onLock(errorMessage(cause, "That token did not unlock this pantry."));
+
+        return;
+      }
+
+      throw cause;
+    }
+
+    if (!isCurrent()) {
+      return;
+    }
+
+    setDrawerOpen(false);
+    setNotice(`${input.name || "Item"} linked to the pantry station.`);
+    await reload("The link was saved, but the pantry could not refresh. Try again to refresh.");
+  }
+
+  function navigate(view: View): void {
+    setActiveView(view);
+    scrollDashboardToView(view);
+  }
+
+  return (
+    <>
+      <Dashboard
+        snapshot={snapshot}
+        activeView={activeView}
+        expandedItemId={expandedItemId}
+        pendingItemId={pendingItemId}
+        refreshing={refreshing}
+        notice={notice}
+        error={error}
+        onAdjust={(item, delta) => void adjust(item, delta)}
+        onConfirmCount={(item) => void confirm(item)}
+        onLink={() => setDrawerOpen(true)}
+        onLock={() => onLock()}
+        onNavigate={navigate}
+        onRetry={() => void refresh()}
+        onToggle={(id) => setExpandedItemId((current) => (current === id ? null : id))}
+      />
+      {drawerOpen ? (
+        <LinkItemEditor
+          items={snapshot.items}
+          onClose={() => setDrawerOpen(false)}
+          onSave={saveLink}
+        />
+      ) : null}
+    </>
+  );
+}

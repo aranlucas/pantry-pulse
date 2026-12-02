@@ -29,56 +29,34 @@ export function LinkTagDrawer({
   onTargetChange,
   onSubmit,
 }: LinkTagDrawerProps): ReactNode {
-  const drawerRef = useRef<HTMLElement>(null);
+  const drawerRef = useRef<HTMLDialogElement>(null);
   const firstFieldRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const frame = window.requestAnimationFrame(() => firstFieldRef.current?.focus());
-
-    const handleKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-
-        return;
-      }
-
-      if (event.key !== "Tab") {
-        return;
-      }
-
-      const focusable = [
-        ...(drawerRef.current?.querySelectorAll<HTMLElement>(
-          "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])",
-        ) ?? []),
-      ];
-
-      const first = focusable.at(0);
-      const last = focusable.at(-1);
-
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
+    const dialog = drawerRef.current;
+    dialog?.showModal();
+    firstFieldRef.current?.focus();
     document.body.classList.add("drawer-open");
 
     return () => {
-      window.cancelAnimationFrame(frame);
-      document.removeEventListener("keydown", handleKeyDown);
+      dialog?.close();
       document.body.classList.remove("drawer-open");
-      previous?.focus();
     };
-  }, [onClose]);
+  }, []);
 
   return (
-    <div className="drawer-layer">
+    <dialog
+      className="drawer-layer"
+      ref={drawerRef}
+      aria-labelledby="link-drawer-title"
+      onCancel={(event) => {
+        event.preventDefault();
+
+        if (!busy) {
+          onClose();
+        }
+      }}
+    >
       <button
         className="drawer-backdrop"
         type="button"
@@ -86,13 +64,7 @@ export function LinkTagDrawer({
         onClick={onClose}
         disabled={busy}
       />
-      <aside
-        className="link-drawer"
-        ref={drawerRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="link-drawer-title"
-      >
+      <div className="link-drawer">
         <div className="drawer-header">
           <div>
             <p className="eyebrow">Setup</p>
@@ -249,7 +221,7 @@ export function LinkTagDrawer({
             </button>
           </div>
         </form>
-      </aside>
-    </div>
+      </div>
+    </dialog>
   );
 }

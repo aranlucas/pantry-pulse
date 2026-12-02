@@ -1,3 +1,4 @@
+import { parseSetCookie, stringifyCookie } from "cookie";
 import { z } from "zod";
 
 import { SELF, env } from "cloudflare:test";
@@ -154,6 +155,60 @@ function pausedBatch(db: D1Database) {
 describe("Pantry Pulse Worker", () => {
   beforeEach(seedItems);
 
+  it("requires both the tab identifier and its HttpOnly session cookie for dashboard access", async () => {
+    const sessionUrl = "https://example.test/api/session";
+    const snapshotUrl = "https://example.test/api/snapshot";
+
+    const denied = await SELF.fetch(sessionUrl, {
+      method: "POST",
+      headers: authorization(deviceToken),
+    });
+
+    expect(denied.status).toBe(401);
+    expect(denied.headers.has("Set-Cookie")).toBe(false);
+
+    const opened = await SELF.fetch(sessionUrl, {
+      method: "POST",
+      headers: authorization(adminToken),
+    });
+
+    expect(opened.status).toBe(200);
+    const { tabId } = z.object({ tabId: z.uuidv4() }).parse(await opened.json());
+    const issued = parseSetCookie(z.string().parse(opened.headers.get("Set-Cookie")));
+    expect(issued).toMatchObject({ httpOnly: true, secure: true, sameSite: "strict" });
+    expect(issued.value).not.toBe(adminToken);
+    const cookie = stringifyCookie({ [issued.name]: issued.value });
+    const headers = { Cookie: cookie, "X-Pantry-Tab": tabId };
+
+    expect((await SELF.fetch(snapshotUrl, { headers })).status).toBe(200);
+    expect((await SELF.fetch(snapshotUrl, { headers: { Cookie: cookie } })).status).toBe(401);
+    expect((await SELF.fetch(snapshotUrl, { headers: { "X-Pantry-Tab": tabId } })).status).toBe(
+      401,
+    );
+    expect(
+      (
+        await SELF.fetch(snapshotUrl, {
+          headers: { ...headers, "X-Pantry-Tab": crypto.randomUUID() },
+        })
+      ).status,
+    ).toBe(401);
+
+    const rotated = await handleApi(new Request(snapshotUrl, { headers }), {
+      ...env,
+      ADMIN_TOKEN: crypto.randomUUID(),
+    });
+
+    expect(rotated.status).toBe(401);
+
+    const locked = await SELF.fetch(sessionUrl, { method: "DELETE", headers });
+    expect(locked.status).toBe(200);
+    expect(parseSetCookie(z.string().parse(locked.headers.get("Set-Cookie")))).toMatchObject({
+      name: issued.name,
+      path: issued.path,
+      maxAge: 0,
+    });
+  });
+
   it("keeps health public and inventory private", async () => {
     const health = await SELF.fetch("https://example.test/health");
     expect(health.status).toBe(200);
@@ -229,7 +284,7 @@ describe("Pantry Pulse Worker", () => {
       "UPDATE inventory_events SET created_at = '2020-01-01T00:00:00.000Z'",
     ).run();
 
-    expect(await pruneInventoryEvents(env.DB, 90)).toBe(1);
+    expect(await pruneInventoryEvents(env.DB, 90)).toEqual({ removed: 1, tombstoneCount: 1 });
     expect(
       await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
     ).toMatchObject({ count: 0 });
