@@ -84,6 +84,23 @@ which builds the application and validates the upload without sending it.
 projects. Type checking generates ignored Worker declarations under
 `.cloudflare/types/` first.
 
+Run the Chromium suite in a disposable checkout with the example credentials
+and its own local D1 database. On a fresh Linux installation, first run
+`pnpm exec e2e-web install chromium --with-deps` to provision system libraries.
+On the hosted Ubuntu image, `e2e` downloads the pinned Chromium headless shell
+when it prepares the test run.
+
+```bash
+cp .dev.vars.example .dev.vars
+pnpm db:migrate:local
+pnpm db:seed:local
+pnpm exec e2e run
+```
+
+When running the CI matrix locally, give each job its own checkout. The
+`audited-base` job restores historical sources, and both browser jobs write
+their own database, JUnit report, and failure traces.
+
 To deploy, run `pnpm cf deploy`; it builds the Worker and dashboard into `.cloudflare/output/` and uploads them. `pnpm build` runs only the build step. Use `pnpm cf deploy`, not `pnpm deploy`, which is pnpm's built-in workspace command.
 
 The project uses the [Cloudflare CLI](https://developers.cloudflare.com/cf/) and Cloudflare Vite plugin 2.0 beta. `cloudflare.config.ts` owns Worker settings and bindings; `vite.config.ts` configures development, bundling, and both Vitest projects. `cf` is currently in beta.
