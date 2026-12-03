@@ -98,7 +98,6 @@ jobs:
           cp .dev.vars.example .dev.vars
           pnpm db:migrate:local
           pnpm db:seed:local
-      - run: pnpm exec e2e-web install chromium --with-deps
       - run: pnpm exec e2e run
         if: matrix.source == 'fixed'
       - name: Require the four original browser regressions
