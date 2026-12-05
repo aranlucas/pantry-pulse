@@ -18,6 +18,7 @@ it("replays a concurrent consume that commits before the duplicate reads stock",
   });
 
   // Real D1 for every query; pause only the duplicate's stock read.
+  // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
   const pauseRead = (statement: D1PreparedStatement): D1PreparedStatement => ({
     bind: (...values: unknown[]) => pauseRead(statement.bind(...values)),
     async first<T = unknown>(column?: string): Promise<T | null> {
@@ -31,6 +32,7 @@ it("replays a concurrent consume that commits before the duplicate reads stock",
     raw: statement.raw.bind(statement),
   });
 
+  // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
   const paused: D1Database = {
     prepare(sql) {
       const statement = env.DB.prepare(sql);

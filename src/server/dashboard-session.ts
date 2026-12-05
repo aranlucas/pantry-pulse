@@ -25,11 +25,14 @@ export async function createDashboardSession(adminToken: string) {
     .setExpirationTime("24h")
     .sign(encoder.encode(adminToken));
 
-  return { tabId, cookie: stringifySetCookie(cookieName(tabId), proof, cookieOptions) };
+  return {
+    tabId,
+    cookie: stringifySetCookie({ ...cookieOptions, name: cookieName(tabId), value: proof }),
+  };
 }
 
 export function expireDashboardCookie(tabId: string): string {
-  return stringifySetCookie(cookieName(tabId), "", { ...cookieOptions, maxAge: 0 });
+  return stringifySetCookie({ ...cookieOptions, name: cookieName(tabId), value: "", maxAge: 0 });
 }
 
 export async function hasDashboardSession(request: Request, adminToken: string): Promise<boolean> {

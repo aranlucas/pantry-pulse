@@ -136,6 +136,7 @@ function pausedBatch(db: D1Database) {
     release = resolve;
   });
 
+  // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
   const paused: D1Database = {
     prepare: db.prepare.bind(db),
     exec: db.exec.bind(db),
