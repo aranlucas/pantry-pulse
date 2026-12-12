@@ -388,6 +388,41 @@ describe("Pantry Pulse Worker", () => {
     });
   });
 
+  it("replays buffered consumes without suppressing a second scan of the same tag", async () => {
+    await env.DB.prepare("UPDATE items SET quantity = 2 WHERE id = 'itm-coffee'").run();
+
+    const scan = { tagUid: "A1B2C3D4", mode: "consume" };
+
+    const consumeWithRetry = async (eventId: string, quantity: number) => {
+      const payload = { ...scan, eventId };
+      const first = await postJson("/api/device/scans", deviceToken, payload);
+      expect(first.status).toBe(201);
+      expect(await first.json()).toMatchObject({
+        eventId,
+        idempotentReplay: false,
+        item: { quantity },
+      });
+
+      // The station retries the queued event after losing its acknowledgement.
+      const retry = await postJson("/api/device/scans", deviceToken, payload);
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toMatchObject({
+        eventId,
+        idempotentReplay: true,
+        item: { quantity },
+      });
+    };
+
+    await consumeWithRetry("evt-buffered-001", 1);
+    await consumeWithRetry("evt-buffered-002", 0);
+
+    expect(await env.DB.prepare("SELECT id FROM inventory_events ORDER BY id").all()).toMatchObject(
+      {
+        results: [{ id: "evt-buffered-001" }, { id: "evt-buffered-002" }],
+      },
+    );
+  });
+
   it("reserves the successful-write quota for new linked scan events", async () => {
     let attemptCalls = 0;
     let writeCalls = 0;
