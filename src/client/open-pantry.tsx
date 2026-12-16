@@ -1,10 +1,11 @@
 import { useRef, useState, type ReactNode } from "react";
 
 import {
-  adjustItem,
   confirmCount,
+  createAdjuster,
   fetchSnapshot,
   isAuthError,
+  isUncertainWrite,
   linkItem,
   type DashboardCredential,
 } from "./api";
@@ -13,6 +14,9 @@ import { errorMessage } from "./format";
 import { LinkItemEditor } from "./link-item-editor";
 import { scrollDashboardToView } from "./motion";
 import type { InventoryItem, LinkItemInput, PantrySnapshot, ShoppingItem, View } from "./types";
+
+const uncertainWrite =
+  "Pantry Pulse couldn't tell whether that was saved. Check the count and tap again if needed; a retry never applies twice.";
 
 type OpenPantryProps = {
   initialSnapshot: PantrySnapshot;
@@ -35,6 +39,8 @@ export function OpenPantry({
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // One per session: OpenPantry remounts for each tab ID, so event IDs never cross sessions.
+  const [adjuster] = useState(() => createAdjuster(credential));
   const revision = useRef(0);
 
   function reportError(cause: unknown, message: string): void {
@@ -50,6 +56,7 @@ export function OpenPantry({
 
     try {
       const next = await fetchSnapshot(credential);
+      adjuster.settle(next);
 
       if (!isCurrent() || request !== revision.current) {
         return;
@@ -109,7 +116,15 @@ export function OpenPantry({
       setNotice(success);
       await reload(refreshFailure);
     } catch (cause) {
-      if (isCurrent()) {
+      if (!isCurrent()) {
+        return;
+      }
+
+      if (isUncertainWrite(cause)) {
+        // The write may have been applied. Show the current count; repeating it is safe.
+        setError(uncertainWrite);
+        await reload(uncertainWrite);
+      } else {
         reportError(cause, errorMessage(cause, failure));
       }
     } finally {
@@ -120,7 +135,7 @@ export function OpenPantry({
   function adjust(item: InventoryItem, delta: number): Promise<void> {
     return updateCount(
       item.id,
-      () => adjustItem(credential, item.id, delta),
+      () => adjuster.adjust(item.id, delta),
       `${item.name} ${delta > 0 ? "restocked" : "used"}.`,
       "The pantry count could not be updated.",
       "The count was saved, but the pantry could not refresh. Try again to refresh.",
