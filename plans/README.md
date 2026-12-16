@@ -12,13 +12,13 @@ leverage. Plan 001 was then picked to ship in the same PR as this backlog (see
 
 ## Execution order & status
 
-| Plan                                                | Title                                                                                    | Priority | Effort | Depends on | Status         |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------- | ------ | ---------- | -------------- |
-| [001](001-explain-shopping-queue-lines.md)          | Every shopping-queue line explains why it is there and when its count was last confirmed | P1       | M      | —          | DONE (this PR) |
-| [002](002-reuse-event-id-after-uncertain-adjust.md) | A dashboard +/- retried after a timeout or 5xx can never apply twice                     | P1       | S      | —          | TODO           |
-| [003](003-firmware-hold-outbox-on-auth-failure.md)  | The station keeps queued scans when the Worker rejects its credentials                   | P2       | S      | —          | TODO           |
-| [004](004-retire-pinned-prefix-ci-jobs.md)          | CI stops re-running new tests against the 8f229d0 source snapshot                        | P2       | S      | —          | TODO           |
-| [005](005-mcp-and-scope-contract-tests.md)          | MCP write tools and token scopes are pinned by tests; empty link patches are rejected    | P2       | S      | —          | TODO           |
+| Plan                                                | Title                                                                                    | Priority | Effort | Depends on | Status                                            |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------- | ------ | ---------- | ------------------------------------------------- |
+| [001](001-explain-shopping-queue-lines.md)          | Every shopping-queue line explains why it is there and when its count was last confirmed | P1       | M      | —          | DONE (this PR)                                    |
+| [002](002-reuse-event-id-after-uncertain-adjust.md) | A dashboard +/- retried after a timeout or 5xx can never apply twice                     | P1       | S      | —          | DONE (this PR)                                    |
+| [003](003-firmware-hold-outbox-on-auth-failure.md)  | The station keeps queued scans when the Worker rejects its credentials                   | P2       | S      | —          | DONE (this PR; firmware build checked in CI only) |
+| [004](004-retire-pinned-prefix-ci-jobs.md)          | CI stops re-running new tests against the 8f229d0 source snapshot                        | P2       | S      | —          | TODO                                              |
+| [005](005-mcp-and-scope-contract-tests.md)          | MCP write tools and token scopes are pinned by tests; empty link patches are rejected    | P2       | S      | —          | TODO                                              |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

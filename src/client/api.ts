@@ -123,10 +123,11 @@ export function fetchSnapshot(credential: DashboardCredential): Promise<PantrySn
   return requestJson(credential, "/api/snapshot", snapshotSchema);
 }
 
-export async function adjustItem(
+async function adjustItem(
   credential: DashboardCredential,
   itemId: string,
   delta: number,
+  eventId: string,
 ): Promise<void> {
   await requestJson(
     credential,
@@ -134,13 +135,67 @@ export async function adjustItem(
     ignoredResponse,
     {
       method: "POST",
-      body: JSON.stringify({
-        delta,
-        eventId: createEventId(),
-        reason: "manual adjustment",
-      }),
+      body: JSON.stringify({ delta, eventId, reason: "manual adjustment" }),
     },
   );
+}
+
+/**
+ * True when a write may have been applied even though no success arrived: the
+ * connection failed (0), the request timed out (408), or the station or a proxy
+ * failed (5xx, including 502 for an unreadable success body).
+ */
+export function isUncertainWrite(cause: unknown): boolean {
+  return (
+    cause instanceof ApiError && (cause.status === 0 || cause.status === 408 || cause.status >= 500)
+  );
+}
+
+export type Adjuster = {
+  adjust: (itemId: string, delta: number) => Promise<void>;
+  settle: (snapshot: Pick<PantrySnapshot, "recentActivity">) => void;
+};
+
+/**
+ * Sends dashboard +/- adjustments for one session. While an adjustment's outcome
+ * is uncertain, the next identical adjustment (same item and delta) reuses its
+ * event ID, so the Worker replays it instead of applying it twice. A definite
+ * response, or the event appearing in a snapshot, retires that ID, so the next
+ * tap is a new change.
+ */
+export function createAdjuster(credential: DashboardCredential): Adjuster {
+  const unconfirmed = new Map<string, string>();
+
+  return {
+    async adjust(itemId, delta) {
+      const key = JSON.stringify([itemId, delta]);
+      const eventId = unconfirmed.get(key) ?? createEventId();
+
+      try {
+        await adjustItem(credential, itemId, delta, eventId);
+      } catch (cause) {
+        if (isUncertainWrite(cause)) {
+          unconfirmed.set(key, eventId);
+        } else {
+          unconfirmed.delete(key);
+        }
+
+        throw cause;
+      }
+
+      unconfirmed.delete(key);
+    },
+
+    settle(snapshot) {
+      const applied = new Set(snapshot.recentActivity.map((event) => event.eventId));
+
+      for (const [key, eventId] of unconfirmed) {
+        if (applied.has(eventId)) {
+          unconfirmed.delete(key);
+        }
+      }
+    },
+  };
 }
 
 export async function linkItem(
