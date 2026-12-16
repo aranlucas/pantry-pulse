@@ -25,7 +25,7 @@ constexpr size_t kMaxOutboxEvents = 24;
 constexpr char kLegacyOutboxKey[] = "events";
 
 enum class ScanMode { Restock, Consume };
-enum class SendResult { Accepted, Retry, Drop };
+enum class SendResult { Accepted, Retry, CredentialsRejected, Drop };
 
 MFRC522 reader(RFID_SS_PIN, RFID_RST_PIN);
 Preferences preferences;
@@ -239,6 +239,14 @@ SendResult sendScan(const String& tag, const String& eventId, ScanMode selectedM
     return SendResult::Retry;
   }
 
+  // 401/403 reject the station's token (or an edge policy), not this scan.
+  // Dropping would empty the outbox after a token rotation, so hold it.
+  if (status == 401 || status == 403) {
+    Serial.printf("Station credentials rejected (HTTP %d); holding outbox until DEVICE_TOKEN is fixed\n", status);
+    flashStatus(5, 45, 55);
+    return SendResult::CredentialsRejected;
+  }
+
   if (status == 404) {
     Serial.printf("Tag %s is not linked. Open Pantry Pulse to link it.\n", tag.c_str());
     flashStatus(3, 80, 80);
@@ -437,6 +445,8 @@ void processOutbox() {
     return;
   }
 
+  // Rejected credentials will not fix themselves; wait the longest interval.
+  if (result == SendResult::CredentialsRejected) outboxRetryMs = kOutboxRetryMaxMs;
   nextOutboxAttemptAt = now + outboxRetryMs;
   outboxRetryMs = min(outboxRetryMs * 2, kOutboxRetryMaxMs);
 }

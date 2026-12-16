@@ -42,6 +42,12 @@ reboots, reusing each event ID on retries. Network failures, HTTP 429, and serve
 errors retry with backoff. Other HTTP failures are dropped so later scans can
 proceed; for an unlinked tag, link it in the dashboard and scan again.
 
+HTTP 401 and 403 mean the Worker (or an edge policy) rejected the station's
+credentials, not the scan. The station keeps the whole queue, flashes five short
+pulses, and retries once a minute. After rotating `DEVICE_TOKEN`, reflash with the
+new token: a normal `pio run --target upload` leaves NVS in place, so the queue
+drains once the Worker accepts the token.
+
 A full outbox refuses new scans: restore connectivity, let it drain, then rescan
 items that were refused. Watch `pio device monitor` for queued, rejected, or
 dropped scans. A short duplicate-tag window protects against holding a card over
