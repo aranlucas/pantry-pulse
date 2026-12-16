@@ -24,7 +24,7 @@
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
     "agents": "0.35.0",
-    "cookie": "2.0.2",
+    "better-auth": "1.7.12",
     "jose": "6.3.0",
     "lucide-react": "1.88.0",
     "react": "19.3.1",

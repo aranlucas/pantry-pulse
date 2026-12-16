@@ -3,11 +3,11 @@ import type { FormEvent, ReactNode } from "react";
 import { use, useRef, useState } from "react";
 
 import { AccessGate } from "./access-gate";
-import { closeSession } from "./api";
+import { closeSession, signIn } from "./api";
 import { Spinner } from "./chrome";
 import { errorMessage } from "./format";
 import { OpenPantry } from "./open-pantry";
-import { rememberTab, unlockPantry, type InitialSession } from "./session";
+import { type InitialSession } from "./session";
 
 type AppProps = { restored: Promise<InitialSession> };
 
@@ -26,70 +26,52 @@ export function LoadingPantry({ label }: LoadingProps): ReactNode {
 
 export function App({ restored }: AppProps): ReactNode {
   const initial = use(restored);
-  const currentTab = useRef(initial.phase === "ready" ? initial.tabId : null);
+  const active = useRef(initial.phase === "ready");
   const [session, setSession] = useState<Session>(initial);
-  const [tokenInput, setTokenInput] = useState("");
 
-  async function unlock(event: FormEvent<HTMLFormElement>): Promise<void> {
+  async function unlock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const candidate = tokenInput.trim();
-
-    if (!candidate) {
-      setSession({ phase: "locked", error: "Enter the admin token to continue." });
-
-      return;
-    }
-
     setSession({ phase: "loading" });
 
     try {
-      const opened = await unlockPantry(candidate);
-      currentTab.current = opened.tabId;
-      setTokenInput("");
-      setSession(opened);
+      await signIn();
     } catch (cause) {
-      setSession({
-        phase: "locked",
-        error: errorMessage(cause, "That token did not unlock this pantry."),
-      });
+      setSession({ phase: "locked", error: errorMessage(cause, "Could not sign in.") });
     }
   }
 
-  function lock(tabId: string, error?: string): void {
-    if (currentTab.current !== tabId) {
+  async function lock(error?: string) {
+    if (!active.current) {
       return;
     }
 
-    currentTab.current = null;
-    rememberTab(null);
-    setSession({ phase: "locked", error });
-    // Forgetting the tab ID also locks locally when the station is unreachable.
-    void closeSession(tabId).catch(() => {});
+    active.current = false;
+    setSession({ phase: "loading" });
+
+    try {
+      await closeSession();
+      setSession({ phase: "locked", error });
+    } catch {
+      setSession({
+        phase: "locked",
+        error: "Sign-out failed. Your session may still be active. Reconnect and reload to retry.",
+      });
+    }
   }
 
   if (session.phase === "ready") {
     return (
       <OpenPantry
-        key={session.tabId}
         initialSnapshot={session.snapshot}
-        credential={session.credential}
-        isCurrent={() => currentTab.current === session.tabId}
-        onLock={(error) => lock(session.tabId, error)}
+        isCurrent={() => active.current}
+        onLock={(error) => void lock(error)}
       />
     );
   }
 
   if (session.phase === "locked") {
-    return (
-      <AccessGate
-        token={tokenInput}
-        error={session.error ?? null}
-        loading={false}
-        onTokenChange={setTokenInput}
-        onSubmit={(event) => void unlock(event)}
-      />
-    );
+    return <AccessGate error={session.error ?? null} onSubmit={(event) => void unlock(event)} />;
   }
 
-  return <LoadingPantry label="Opening pantry" />;
+  return <LoadingPantry label="Updating session" />;
 }

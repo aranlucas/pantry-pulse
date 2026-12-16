@@ -1,63 +1,123 @@
-import { parseCookie, stringifySetCookie } from "cookie";
-import { jwtVerify, SignJWT } from "jose";
+import { betterAuth } from "better-auth";
+import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { z } from "zod";
+import { decodeJwt } from "jose";
+import { PantryError } from "./types";
 
-const tabIdSchema = z.uuidv4();
-const encoder = new TextEncoder();
-const audience = "pantry-pulse-dashboard";
-const cookieOptions = { httpOnly: true, secure: true, sameSite: "strict", path: "/" } as const;
+const providerId = "aran-auth";
+const scopes = ["openid", "profile", "email"];
+const browserTest = import.meta.env.DEV && import.meta.env.MODE === "e2e";
 
-function cookieName(tabId: string): string {
-  return `__Host-pantry-${tabId}`;
+const issuer = browserTest
+  ? "http://127.0.0.1:4173/fixture"
+  : "https://auth.aranlucas.workers.dev/api/auth";
+
+const identity = z.object({
+  iss: z.literal(issuer),
+  sub: z.string().min(1),
+  exp: z.number(),
+  email: z.string().min(1),
+  email_verified: z.boolean().optional(),
+  name: z.string().nullish(),
+});
+
+export function dashboardAuth(env: Cloudflare.Env, withProvider: boolean) {
+  const admins = new Set(
+    env.DASHBOARD_ADMIN_SUBS?.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+
+  if (
+    !admins.size ||
+    !env.BETTER_AUTH_CLIENT_ID?.trim() ||
+    !env.BETTER_AUTH_CLIENT_SECRET?.trim() ||
+    !env.BETTER_AUTH_URL?.trim() ||
+    !(env.BETTER_AUTH_SECRET?.trim().length >= 32)
+  ) {
+    throw new PantryError(
+      "Configure Better Auth credentials, URL and DASHBOARD_ADMIN_SUBS",
+      503,
+      "dashboard_unconfigured",
+    );
+  }
+
+  // Session reads and local logout need no network access to the issuer.
+  const auth = betterAuth({
+    baseURL: env.BETTER_AUTH_URL,
+    secret: env.BETTER_AUTH_SECRET,
+    database: env.DB,
+    account: { encryptOAuthTokens: true, accountLinking: { enabled: false } },
+    session: { expiresIn: 86400, disableSessionRefresh: true },
+    advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
+    rateLimit: { enabled: !browserTest, storage: "database" },
+    plugins: withProvider
+      ? [
+          genericOAuth({
+            config: [
+              {
+                providerId,
+                clientId: env.BETTER_AUTH_CLIENT_ID,
+                clientSecret: env.BETTER_AUTH_CLIENT_SECRET,
+                tokenEndpointAuth: { method: "client_secret_post" },
+                discoveryUrl: issuer + "/.well-known/openid-configuration",
+                scopes,
+                pkce: true,
+                requireIdTokenVerification: true,
+                disableProviderLogout: true,
+                // genericOAuth verifies the ID token and nonce before invoking this hook.
+                getUserInfo(tokens) {
+                  if (!tokens.idToken || !scopes.every((scope) => tokens.scopes?.includes(scope))) {
+                    return Promise.resolve(null);
+                  }
+
+                  const result = identity.safeParse(decodeJwt(tokens.idToken));
+
+                  if (!result.success || !admins.has(result.data.sub)) {
+                    return Promise.resolve(null);
+                  }
+
+                  const claims = result.data;
+
+                  return Promise.resolve({
+                    id: claims.sub,
+                    sub: claims.sub,
+                    email: claims.email,
+                    emailVerified: claims.email_verified === true,
+                    name: claims.name ?? claims.sub,
+                  });
+                },
+              },
+            ],
+          }),
+        ]
+      : [],
+  });
+
+  return { auth, admins };
 }
 
-export function requestTabId(request: Request): string | undefined {
-  return tabIdSchema.safeParse(request.headers.get("X-Pantry-Tab")).data;
-}
+export async function hasDashboardSession(request: Request, env: Cloudflare.Env) {
+  const { auth, admins } = dashboardAuth(env, false);
+  const session = await auth.api.getSession({ headers: request.headers });
 
-export async function createDashboardSession(adminToken: string) {
-  const tabId = crypto.randomUUID();
-
-  const proof = await new SignJWT({})
-    .setProtectedHeader({ alg: "HS256" })
-    .setAudience(audience)
-    .setSubject(tabId)
-    .setExpirationTime("24h")
-    .sign(encoder.encode(adminToken));
-
-  return {
-    tabId,
-    cookie: stringifySetCookie({ ...cookieOptions, name: cookieName(tabId), value: proof }),
-  };
-}
-
-export function expireDashboardCookie(tabId: string): string {
-  return stringifySetCookie({ ...cookieOptions, name: cookieName(tabId), value: "", maxAge: 0 });
-}
-
-export async function hasDashboardSession(request: Request, adminToken: string): Promise<boolean> {
-  const tabId = requestTabId(request);
-
-  if (!tabId || !adminToken) {
+  if (!session) {
     return false;
   }
 
-  const proof = parseCookie(request.headers.get("Cookie") ?? "")[cookieName(tabId)];
-
-  if (!proof) {
-    return false;
+  if (request.method !== "GET" && request.headers.get("Origin") !== env.BETTER_AUTH_URL) {
+    throw new PantryError("Invalid dashboard origin", 403, "forbidden");
   }
 
-  try {
-    await jwtVerify(proof, encoder.encode(adminToken), {
-      algorithms: ["HS256"],
-      audience,
-      subject: tabId,
-      requiredClaims: ["exp"],
-    });
+  const sub = await env.DB.prepare(
+    "SELECT accountId FROM account WHERE userId = ? AND providerId = ?",
+  )
+    .bind(session.user.id, providerId)
+    .first<string>("accountId");
 
-    return true;
-  } catch {
-    return false;
+  if (!sub || !admins.has(sub)) {
+    throw new PantryError("This account cannot access the pantry", 403, "forbidden");
   }
+
+  return true;
 }

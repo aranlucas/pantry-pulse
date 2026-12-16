@@ -91,11 +91,13 @@ jobs:
       - name: Use audited sources for pre-fix browser reproduction
         if: matrix.source == 'audited-base'
         run: |
+          git fetch origin 154e1f46b9b34b13895e60c7c780c633723aa5e4
+          git restore --source=154e1f46b9b34b13895e60c7c780c633723aa5e4 -- e2e/pantry.e2e.ts
           git fetch origin 8f229d0c4b91f530cf20e6e0b7b7c659a39da0a2
           git restore --source=8f229d0c4b91f530cf20e6e0b7b7c659a39da0a2 -- src
       - name: Prepare isolated local pantry
         run: |
-          cp .dev.vars.example .dev.vars
+          cp e2e/fixture.vars .dev.vars
           pnpm db:migrate:local
           pnpm db:seed:local
       - run: pnpm exec e2e run

@@ -30,16 +30,9 @@ const parsedJson = z.string().transform((text) => {
 
 const ignoredResponse = z.unknown().transform(() => {});
 
-export type DashboardCredential = string | Headers;
-
-export function tabHeaders(tabId: string): Headers {
-  return new Headers({ "X-Pantry-Tab": tabId });
-}
-
 type JsonRequestInit = Pick<RequestInit, "body" | "method">;
 
 async function requestJson<T>(
-  credential: DashboardCredential,
   path: string,
   schema: z.ZodType<T>,
   init: JsonRequestInit = {},
@@ -48,10 +41,7 @@ async function requestJson<T>(
   const timeout = window.setTimeout(() => controller.abort(), 12_000);
 
   try {
-    const headers = new Headers(
-      credential instanceof Headers ? credential : { Authorization: `Bearer ${credential}` },
-    );
-
+    const headers = new Headers();
     headers.set("Accept", "application/json");
 
     if (init.body) {
@@ -71,7 +61,7 @@ async function requestJson<T>(
 
       const fallback =
         response.status === 401 || response.status === 403
-          ? "That token did not unlock this pantry."
+          ? "Sign in to access this pantry."
           : `Request failed (${response.status}).`;
 
       const message = z
@@ -109,35 +99,33 @@ function createEventId(): string {
   return `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-const sessionSchema = z.object({ tabId: z.uuidv4(), snapshot: snapshotSchema });
+export async function signIn() {
+  const result = await requestJson("/api/auth/sign-in/social", z.object({ url: z.url() }), {
+    method: "POST",
+    body: JSON.stringify({
+      provider: "aran-auth",
+      callbackURL: "/",
+      errorCallbackURL: "/?signin=failed",
+      disableRedirect: true,
+    }),
+  });
 
-export function openSession(token: string) {
-  return requestJson(token, "/api/session", sessionSchema, { method: "POST" });
+  window.location.assign(result.url);
 }
 
-export function closeSession(tabId: string): Promise<void> {
-  return requestJson(tabHeaders(tabId), "/api/session", ignoredResponse, { method: "DELETE" });
+export function closeSession(): Promise<void> {
+  return requestJson("/api/auth/sign-out", ignoredResponse, { method: "POST", body: "{}" });
 }
 
-export function fetchSnapshot(credential: DashboardCredential): Promise<PantrySnapshot> {
-  return requestJson(credential, "/api/snapshot", snapshotSchema);
+export function fetchSnapshot(): Promise<PantrySnapshot> {
+  return requestJson("/api/snapshot", snapshotSchema);
 }
 
-async function adjustItem(
-  credential: DashboardCredential,
-  itemId: string,
-  delta: number,
-  eventId: string,
-): Promise<void> {
-  await requestJson(
-    credential,
-    `/api/items/${encodeURIComponent(itemId)}/adjust`,
-    ignoredResponse,
-    {
-      method: "POST",
-      body: JSON.stringify({ delta, eventId, reason: "manual adjustment" }),
-    },
-  );
+async function adjustItem(itemId: string, delta: number, eventId: string): Promise<void> {
+  await requestJson(`/api/items/${encodeURIComponent(itemId)}/adjust`, ignoredResponse, {
+    method: "POST",
+    body: JSON.stringify({ delta, eventId, reason: "manual adjustment" }),
+  });
 }
 
 /**
@@ -163,7 +151,7 @@ export type Adjuster = {
  * response, or the event appearing in a snapshot, retires that ID, so the next
  * tap is a new change.
  */
-export function createAdjuster(credential: DashboardCredential): Adjuster {
+export function createAdjuster(): Adjuster {
   const unconfirmed = new Map<string, string>();
 
   return {
@@ -172,7 +160,7 @@ export function createAdjuster(credential: DashboardCredential): Adjuster {
       const eventId = unconfirmed.get(key) ?? createEventId();
 
       try {
-        await adjustItem(credential, itemId, delta, eventId);
+        await adjustItem(itemId, delta, eventId);
       } catch (cause) {
         if (isUncertainWrite(cause)) {
           unconfirmed.set(key, eventId);
@@ -198,12 +186,8 @@ export function createAdjuster(credential: DashboardCredential): Adjuster {
   };
 }
 
-export async function linkItem(
-  credential: DashboardCredential,
-  itemId: string,
-  input: LinkItemInput,
-): Promise<void> {
-  await requestJson(credential, `/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
+export async function linkItem(itemId: string, input: LinkItemInput): Promise<void> {
+  await requestJson(`/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
     method: "POST",
     body: JSON.stringify({
       rfidUid: input.rfidUid,
@@ -222,12 +206,8 @@ export async function linkItem(
  * Record that the displayed on-hand count is correct without changing stock.
  * Sends only the compare-and-set count, so it can never touch tag or catalog links.
  */
-export async function confirmCount(
-  credential: DashboardCredential,
-  itemId: string,
-  quantity: number,
-): Promise<void> {
-  await requestJson(credential, `/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
+export async function confirmCount(itemId: string, quantity: number): Promise<void> {
+  await requestJson(`/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
     method: "POST",
     body: JSON.stringify({ onHand: quantity, expectedQuantity: quantity }),
   });

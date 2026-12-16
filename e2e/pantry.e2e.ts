@@ -16,11 +16,8 @@ beforeEach(async ({ app }) => {
 
 test("unlock, adjust real stock, persist, and lock", async ({ app, screen, browser }) => {
   await app.open("/");
-  await screen.getByLabel("Admin token").fill("invalid-fixture");
-  await screen.getByRole("button", "Open pantry").tap();
-  await expect(screen.getByRole("alert")).toContainText("valid bearer token");
-  await screen.getByLabel("Admin token").fill(token);
-  await screen.getByRole("button", "Open pantry").tap();
+  await expect(screen.getByRole("heading", "Open your pantry")).toBeVisible();
+  await screen.getByRole("button", "Sign in").tap();
   const stock = browser.locator("#item-controls-itm-coffee output");
   await expect(stock).toHaveText("1");
   await screen.getByRole("button", "Add one bag of Coffee beans").tap();
@@ -35,7 +32,7 @@ test("unlock, adjust real stock, persist, and lock", async ({ app, screen, brows
   await screen.getByRole("button", "Lock pantry dashboard").tap();
   await expect(screen.getByRole("heading", "Open your pantry")).toBeVisible();
   await app.open("/");
-  await expect(screen.getByLabel("Admin token")).toBeVisible();
+  await expect(screen.getByRole("button", "Sign in")).toBeVisible();
 });
 
 test("committed adjustment survives a failed refresh without a second write", async ({
@@ -44,8 +41,7 @@ test("committed adjustment survives a failed refresh without a second write", as
   browser,
 }) => {
   await app.open("/");
-  await screen.getByLabel("Admin token").fill(token);
-  await screen.getByRole("button", "Open pantry").tap();
+  await screen.getByRole("button", "Sign in").tap();
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
   let fail = true;
   await browser.route("**/api/snapshot", async (route) => {
@@ -67,8 +63,7 @@ test("committed adjustment survives a failed refresh without a second write", as
 
 test("a late unauthorized response cannot lock a new session", async ({ app, screen, browser }) => {
   await app.open("/");
-  await screen.getByLabel("Admin token").fill(token);
-  await screen.getByRole("button", "Open pantry").tap();
+  await screen.getByRole("button", "Sign in").tap();
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
   let entered!: () => void;
   let release!: () => void;
@@ -89,13 +84,12 @@ test("a late unauthorized response cannot lock a new session", async ({ app, scr
   await screen.getByRole("button", "Add one bag of Coffee beans").tap();
   await ready;
   await screen.getByRole("button", "Lock pantry dashboard").tap();
-  await screen.getByLabel("Admin token").fill(token);
-  await screen.getByRole("button", "Open pantry").tap();
-  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
+  await expect(screen.getByRole("button", "Sign in")).toBeVisible();
   const response = browser.waitForResponse("**/api/items/itm-coffee/adjust");
   release();
   await response;
-  // A new browser action round trip lets the old response's microtasks settle.
+  await screen.getByRole("button", "Sign in").tap();
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
   await screen.getByRole("button", "Link a tag").tap();
   await expect(screen.getByRole("dialog")).toBeVisible();
 });
@@ -106,8 +100,7 @@ test("link a tag and correct stock atomically, retaining success if refresh fail
   browser,
 }) => {
   await app.open("/");
-  await screen.getByLabel("Admin token").fill(token);
-  await screen.getByRole("button", "Open pantry").tap();
+  await screen.getByRole("button", "Sign in").tap();
   await screen.getByRole("button", "Link a tag").tap();
   await screen.getByLabel("Pantry item").selectOption({ value: "itm-coffee" });
   await screen.getByLabel("Tag UID").fill("A1B2C3D4");
@@ -129,8 +122,7 @@ test("link a tag and correct stock atomically, retaining success if refresh fail
 
 test("a delayed refresh cannot replace newer stock", async ({ app, screen, browser }) => {
   await app.open("/");
-  await screen.getByLabel("Admin token").fill(token);
-  await screen.getByRole("button", "Open pantry").tap();
+  await screen.getByRole("button", "Sign in").tap();
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
   let calls = 0;
 

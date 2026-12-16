@@ -28,17 +28,19 @@ their needs.
 
 | Token             | Intended client and scope                                       |
 | ----------------- | --------------------------------------------------------------- |
-| `ADMIN_TOKEN`     | Dashboard sign-in and non-device `/api/*` routes.               |
+| `ADMIN_TOKEN`     | Machine access to non-device inventory routes only.             |
 | `DEVICE_TOKEN`    | Station; only `POST /api/device/scans`.                         |
 | `MCP_READ_TOKEN`  | `/mcp`: `pantry_snapshot` and `shopping_queue_export`.          |
 | `MCP_WRITE_TOKEN` | `/mcp`: read tools plus `pantry_adjust` and `pantry_link_item`. |
 
-Dashboard sign-in exchanges the admin token for a signed, Secure, HttpOnly,
-SameSite=Strict session cookie. The tab keeps only its session identifier in
-session storage. Dashboard requests require both the cookie and the matching
-tab header. Locking clears the identifier and expires the cookie. The signed
-session expires after 24 hours or when the admin token rotates. With cookies
-disabled, the open page uses the admin token in memory until reload or lock.
+The dashboard uses Better Auth with shared OIDC sign-in and PKCE. Only
+`DASHBOARD_ADMIN_SUBS` members may sign in. Each inventory request checks
+the D1 session and the linked shared user ID against the current list.
+Cookie-authenticated writes require the configured origin. Sessions expire
+after 24 hours. Locking revokes the local session across tabs and leaves
+the shared sign-in intact. Remove an operator from the list to deny further
+access immediately. Rotate any previously shared admin token and update
+machine clients during the transition.
 
 `/mcp` requires a static bearer token on every request. A request without a
 bearer token receives a `401` Bearer challenge. A rejected token also receives

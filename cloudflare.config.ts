@@ -29,6 +29,11 @@ export default defineConfig({
       }),
     ],
     env: {
+      BETTER_AUTH_URL: bindings.secret(),
+      BETTER_AUTH_CLIENT_ID: bindings.secret(),
+      BETTER_AUTH_CLIENT_SECRET: bindings.secret(),
+      BETTER_AUTH_SECRET: bindings.secret(),
+      DASHBOARD_ADMIN_SUBS: bindings.secret(),
       ADMIN_TOKEN: bindings.secret(),
       DEVICE_TOKEN: bindings.secret(),
       MCP_READ_TOKEN: bindings.secret(),
