@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { dashboardAuth, hasDashboardSession } from "./dashboard-session";
-import { hasAdminAccess, hasDeviceAccess } from "./auth";
+import { hasDeviceAccess } from "./auth";
 import {
   applyAdjustment,
   createItem,
@@ -190,7 +190,7 @@ async function route(request: Request, env: Cloudflare.Env): Promise<Response> {
 
   if (pathname.startsWith("/api/auth/")) {
     const login =
-      pathname === "/api/auth/sign-in/social" || pathname === "/api/auth/callback/aran-auth";
+      pathname === "/api/auth/sign-in/social" || pathname === "/api/auth/callback/sidequest";
 
     if (!login && pathname !== "/api/auth/sign-out") {
       return new Response(null, { status: 404 });
@@ -199,12 +199,8 @@ async function route(request: Request, env: Cloudflare.Env): Promise<Response> {
     return dashboardAuth(env, login).auth.handler(request);
   }
 
-  const allowed = request.headers.has("Authorization")
-    ? await hasAdminAccess(request, env)
-    : await hasDashboardSession(request, env);
-
-  if (!allowed) {
-    return unauthorized();
+  if (!(await hasDashboardSession(request, env))) {
+    return json({ error: { code: "unauthorized", message: "Sign in to access the pantry" } }, 401);
   }
 
   if (pathname === "/api/snapshot" && request.method === "GET") {

@@ -103,7 +103,7 @@ export async function signIn() {
   const result = await requestJson("/api/auth/sign-in/social", z.object({ url: z.url() }), {
     method: "POST",
     body: JSON.stringify({
-      provider: "aran-auth",
+      provider: "sidequest",
       callbackURL: "/",
       errorCallbackURL: "/?signin=failed",
       disableRedirect: true,

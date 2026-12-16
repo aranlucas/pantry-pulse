@@ -1,5 +1,4 @@
 import { timingSafeEqual } from "node:crypto";
-import type { McpAccess } from "./types";
 
 const encoder = new TextEncoder();
 
@@ -26,35 +25,8 @@ function bearerToken(request: Request): string | null {
   return token === undefined || token === "" ? null : token;
 }
 
-export async function hasAdminAccess(request: Request, env: Cloudflare.Env): Promise<boolean> {
-  const candidate = bearerToken(request);
-
-  return Boolean(candidate && env.ADMIN_TOKEN && (await secureEqual(candidate, env.ADMIN_TOKEN)));
-}
-
 export async function hasDeviceAccess(request: Request, env: Cloudflare.Env): Promise<boolean> {
   const candidate = bearerToken(request);
 
   return Boolean(candidate && env.DEVICE_TOKEN && (await secureEqual(candidate, env.DEVICE_TOKEN)));
-}
-
-export async function getMcpAccess(
-  request: Request,
-  env: Cloudflare.Env,
-): Promise<McpAccess | "invalid" | null> {
-  const candidate = bearerToken(request);
-
-  if (!candidate) {
-    return null;
-  }
-
-  if (env.MCP_WRITE_TOKEN && (await secureEqual(candidate, env.MCP_WRITE_TOKEN))) {
-    return "write";
-  }
-
-  if (env.MCP_READ_TOKEN && (await secureEqual(candidate, env.MCP_READ_TOKEN))) {
-    return "read";
-  }
-
-  return "invalid";
 }

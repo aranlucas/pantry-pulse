@@ -11,14 +11,14 @@ export function fixtureProvider(): Plugin {
     name: "pantry-fixture",
     apply: "serve",
     async configureServer(server) {
-      const keys = await generateKeyPair("ES256");
+      const keys = await generateKeyPair("RS256");
       server.middlewares.use("/fixture", (req, res) => {
         void (async () => {
           const url = new URL(req.url ?? "/", issuer);
           res.setHeader("Content-Type", "application/json");
 
           if (url.pathname === "/authorize") {
-            const target = new URL("/api/auth/callback/aran-auth", issuer);
+            const target = new URL("/api/auth/callback/sidequest", issuer);
             target.searchParams.set("state", url.searchParams.get("state") ?? "");
             target.searchParams.set("code", url.searchParams.get("nonce") ?? "");
             res.writeHead(302, { Location: target.href });
@@ -28,11 +28,11 @@ export function fixtureProvider(): Plugin {
 
             const idToken = await new SignJWT({
               nonce,
-              email: "test@example.test",
+              email: "sidequest@example.test",
               email_verified: true,
               name: "Test",
             })
-              .setProtectedHeader({ alg: "ES256" })
+              .setProtectedHeader({ alg: "RS256" })
               .setSubject("fixture")
               .setIssuer(issuer)
               .setAudience("fixture")
@@ -57,7 +57,7 @@ export function fixtureProvider(): Plugin {
                 authorization_endpoint: issuer + "/authorize",
                 token_endpoint: issuer + "/token",
                 jwks_uri: issuer + "/jwks",
-                id_token_signing_alg_values_supported: ["ES256"],
+                id_token_signing_alg_values_supported: ["RS256"],
               }),
             );
           }

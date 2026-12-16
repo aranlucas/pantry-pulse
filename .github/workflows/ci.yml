@@ -92,7 +92,8 @@ jobs:
         if: matrix.source == 'audited-base'
         run: |
           git fetch origin 154e1f46b9b34b13895e60c7c780c633723aa5e4
-          git restore --source=154e1f46b9b34b13895e60c7c780c633723aa5e4 -- e2e/pantry.e2e.ts
+          git restore --source=154e1f46b9b34b13895e60c7c780c633723aa5e4 -- e2e/pantry.e2e.ts cloudflare.config.ts
+          git show 154e1f46b9b34b13895e60c7c780c633723aa5e4:.dev.vars.example > e2e/fixture.vars
           git fetch origin 8f229d0c4b91f530cf20e6e0b7b7c659a39da0a2
           git restore --source=8f229d0c4b91f530cf20e6e0b7b7c659a39da0a2 -- src
       - name: Prepare isolated local pantry

@@ -1,17 +1,24 @@
 import { beforeEach, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-// Public, CI-only fixture; never a deployment credential.
-const token = "replace-with-a-long-random-admin-token";
+beforeEach(async ({ app, screen, browser }) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in").tap();
+  await expect(screen.getByRole("button", "Lock pantry dashboard")).toBeVisible();
 
-beforeEach(async ({ app }) => {
-  const response = await fetch(`${app.baseUrl}/api/items/itm-coffee/link`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ onHand: 1, rfidUid: null }),
+  const status = await browser.evaluate(async () => {
+    const response = await fetch("/api/items/itm-coffee/link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ onHand: 1, rfidUid: null }),
+    });
+
+    return response.status;
   });
 
-  expect(response.status).toBe(200);
+  expect(status).toBe(200);
+  await screen.getByRole("button", "Lock pantry dashboard").tap();
+  await expect(screen.getByRole("button", "Sign in")).toBeVisible();
 });
 
 test("unlock, adjust real stock, persist, and lock", async ({ app, screen, browser }) => {

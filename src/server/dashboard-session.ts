@@ -1,14 +1,14 @@
 import { betterAuth } from "better-auth";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { z } from "zod";
-import { decodeJwt } from "jose";
+import { decodeJwt, decodeProtectedHeader } from "jose";
 import { PantryError } from "./types";
 
-const providerId = "aran-auth";
+const providerId = "sidequest";
 const scopes = ["openid", "profile", "email"];
 const browserTest = import.meta.env.DEV && import.meta.env.MODE === "e2e";
 
-const issuer = browserTest
+export const issuer = browserTest
   ? "http://127.0.0.1:4173/fixture"
   : "https://auth.aranlucas.workers.dev/api/auth";
 
@@ -21,12 +21,16 @@ const identity = z.object({
   name: z.string().nullish(),
 });
 
-export function dashboardAuth(env: Cloudflare.Env, withProvider: boolean) {
-  const admins = new Set(
+export function adminSubjects(env: Cloudflare.Env) {
+  return new Set(
     env.DASHBOARD_ADMIN_SUBS?.split(",")
       .map((s) => s.trim())
       .filter(Boolean),
   );
+}
+
+export function dashboardAuth(env: Cloudflare.Env, withProvider: boolean) {
+  const admins = adminSubjects(env);
 
   if (
     !admins.size ||
@@ -67,7 +71,11 @@ export function dashboardAuth(env: Cloudflare.Env, withProvider: boolean) {
                 disableProviderLogout: true,
                 // genericOAuth verifies the ID token and nonce before invoking this hook.
                 getUserInfo(tokens) {
-                  if (!tokens.idToken || !scopes.every((scope) => tokens.scopes?.includes(scope))) {
+                  if (
+                    !tokens.idToken ||
+                    decodeProtectedHeader(tokens.idToken).alg !== "RS256" ||
+                    !scopes.every((scope) => tokens.scopes?.includes(scope))
+                  ) {
                     return Promise.resolve(null);
                   }
 
