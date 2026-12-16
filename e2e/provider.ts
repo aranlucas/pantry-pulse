@@ -23,14 +23,38 @@ export function fixtureProvider(): Plugin {
             target.searchParams.set("code", url.searchParams.get("nonce") ?? "");
             res.writeHead(302, { Location: target.href });
             res.end();
+          } else if (url.pathname === "/oauth2/userinfo") {
+            if (req.headers.authorization !== "Bearer test") {
+              res.writeHead(401).end();
+
+              return;
+            }
+
+            res.end(
+              JSON.stringify({
+                sub: "fixture",
+                email: "sidequest@example.test",
+                email_verified: true,
+                name: "Test",
+              }),
+            );
           } else if (url.pathname === "/token") {
-            const nonce = new URLSearchParams(await text(req)).get("code");
+            const params = new URLSearchParams(await text(req));
+
+            if (
+              req.headers.authorization !== "Basic " + btoa("fixture:fixture") ||
+              params.has("client_secret") ||
+              params.has("client_id")
+            ) {
+              res.writeHead(401).end(JSON.stringify({ error: "invalid_client" }));
+
+              return;
+            }
+
+            const nonce = params.get("code");
 
             const idToken = await new SignJWT({
               nonce,
-              email: "sidequest@example.test",
-              email_verified: true,
-              name: "Test",
             })
               .setProtectedHeader({ alg: "RS256" })
               .setSubject("fixture")
@@ -55,6 +79,7 @@ export function fixtureProvider(): Plugin {
               JSON.stringify({
                 issuer,
                 authorization_endpoint: issuer + "/authorize",
+                userinfo_endpoint: issuer + "/oauth2/userinfo",
                 token_endpoint: issuer + "/token",
                 jwks_uri: issuer + "/jwks",
                 id_token_signing_alg_values_supported: ["RS256"],

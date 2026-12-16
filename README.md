@@ -56,7 +56,7 @@ pnpm dev
 
 ### Dashboard sign-in
 
-Create a confidential web client for each environment in [Auth operator](https://auth.aranlucas.workers.dev/account/operator). Select authorization code, PKCE, `client_secret_post` and scopes `openid profile email`. Register the exact redirect for each client.
+Create a confidential web client for each environment in [Auth operator](https://auth.aranlucas.workers.dev/account/operator). Select authorization code, PKCE, `client_secret_basic` and scopes `openid profile email`. Register the exact redirect for each client.
 
 | Environment | Redirect                                                                 |
 | ----------- | ------------------------------------------------------------------------ |

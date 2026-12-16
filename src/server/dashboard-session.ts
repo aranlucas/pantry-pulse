@@ -16,7 +16,14 @@ const identity = z.object({
   iss: z.literal(issuer),
   sub: z.string().min(1),
   exp: z.number(),
-  email: z.string().min(1),
+});
+
+const profileSchema = z.object({
+  sub: z.string().min(1),
+  email: z
+    .string()
+    .transform((value) => value.trim() || undefined)
+    .nullish(),
   email_verified: z.boolean().optional(),
   name: z.string().nullish(),
 });
@@ -63,37 +70,55 @@ export function dashboardAuth(env: Cloudflare.Env, withProvider: boolean) {
                 providerId,
                 clientId: env.BETTER_AUTH_CLIENT_ID,
                 clientSecret: env.BETTER_AUTH_CLIENT_SECRET,
-                tokenEndpointAuth: { method: "client_secret_post" },
+                tokenEndpointAuth: { method: "client_secret_basic" },
                 discoveryUrl: issuer + "/.well-known/openid-configuration",
                 scopes,
                 pkce: true,
                 requireIdTokenVerification: true,
                 disableProviderLogout: true,
                 // genericOAuth verifies the ID token and nonce before invoking this hook.
-                getUserInfo(tokens) {
+                async getUserInfo(tokens) {
                   if (
                     !tokens.idToken ||
+                    !tokens.accessToken ||
                     decodeProtectedHeader(tokens.idToken).alg !== "RS256" ||
                     !scopes.every((scope) => tokens.scopes?.includes(scope))
                   ) {
-                    return Promise.resolve(null);
+                    return null;
                   }
 
                   const result = identity.safeParse(decodeJwt(tokens.idToken));
 
                   if (!result.success || !admins.has(result.data.sub)) {
-                    return Promise.resolve(null);
+                    return null;
                   }
 
-                  const claims = result.data;
+                  const { sub } = result.data;
 
-                  return Promise.resolve({
-                    id: claims.sub,
-                    sub: claims.sub,
-                    email: claims.email,
-                    emailVerified: claims.email_verified === true,
-                    name: claims.name ?? claims.sub,
+                  const response = await fetch(issuer + "/oauth2/userinfo", {
+                    headers: { Authorization: "Bearer " + tokens.accessToken },
+                    redirect: "manual",
                   });
+
+                  if (!response.ok) {
+                    return null;
+                  }
+
+                  const profile = profileSchema.safeParse(await response.json());
+
+                  if (!profile.success || profile.data.sub !== sub) {
+                    return null;
+                  }
+
+                  const { email, email_verified, name } = profile.data;
+
+                  return {
+                    id: sub,
+                    sub,
+                    email: email ?? sub + "@users.sidequest.invalid",
+                    emailVerified: Boolean(email && email_verified),
+                    name: name ?? sub,
+                  };
                 },
               },
             ],

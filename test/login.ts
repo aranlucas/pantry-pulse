@@ -33,14 +33,14 @@ export async function login(fault = "") {
   const keys = await generateKeyPair(alg);
   let nonce = "";
   let profileRequested = false;
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
 
     if (url === issuer + "/.well-known/openid-configuration") {
       return Response.json({
         issuer: fault === "discovery" ? "https://wrong.test" : issuer,
         authorization_endpoint: issuer + "/authorize",
-        userinfo_endpoint: issuer + "/userinfo",
+        userinfo_endpoint: issuer + "/oauth2/userinfo",
         token_endpoint: issuer + "/token",
         jwks_uri: issuer + "/jwks",
         id_token_signing_alg_values_supported: [alg],
@@ -51,12 +51,16 @@ export async function login(fault = "") {
       return Response.json({ keys: [await exportJWK(keys.publicKey)] });
     }
 
-    if (url === issuer + "/userinfo") {
+    if (url === issuer + "/oauth2/userinfo") {
       profileRequested = true;
 
+      if (new Request(input, init).headers.get("authorization") !== "Bearer fixture") {
+        return new Response(null, { status: 401 });
+      }
+
       return Response.json({
-        sub: "operator",
-        email: "fixture@example.test",
+        sub: fault === "mismatch" ? "other" : "operator",
+        email: fault === "no email" ? undefined : "fixture@example.test",
         name: "Operator",
         email_verified: true,
       });
@@ -66,11 +70,19 @@ export async function login(fault = "") {
       throw new Error("Unexpected endpoint");
     }
 
+    const request = new Request(input, init);
+    const params = new URLSearchParams(await request.text());
+
+    if (
+      request.headers.get("authorization") !== "Basic " + btoa("pantry:fixture") ||
+      params.has("client_secret") ||
+      params.has("client_id")
+    ) {
+      return Response.json({ error: "invalid_client" }, { status: 401 });
+    }
+
     const idToken = await new SignJWT({
       nonce: fault === "nonce" ? "incorrect" : nonce,
-      email: "fixture@example.test",
-      name: "Operator",
-      email_verified: true,
     })
       .setProtectedHeader({ alg })
       .setSubject(fault === "sub" ? "stranger" : "operator")
@@ -115,7 +127,7 @@ export async function login(fault = "") {
     config,
   );
 
-  expect(profileRequested).toBe(false);
+  expect(profileRequested).toBe(["", "mismatch", "no email"].includes(fault));
 
   return cookies(response);
 }

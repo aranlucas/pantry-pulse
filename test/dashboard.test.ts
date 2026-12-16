@@ -18,6 +18,7 @@ it.each([
   "nonce",
   "scope",
   "missing",
+  "mismatch",
   "sub",
 ])("rejects an invalid %s at sign-in", async (fault) => {
   const cookie = await login(fault);
@@ -86,4 +87,20 @@ it("rejects retired admin credentials even with stale bindings", async () => {
   const unconfigured = { ...stale, BETTER_AUTH_SECRET: "" };
   expect((await handleApi(new Request(snapshot), unconfigured)).status).toBe(503);
   expect((await handleApi(new Request(snapshot, { headers }), unconfigured)).status).toBe(503);
+});
+
+it("accepts an allowed subject without an email", async () => {
+  expect(await login("no email")).toContain("session_token=");
+});
+
+it("rejects body credentials at the mock token endpoint", async () => {
+  await login();
+
+  const response = await fetch("https://auth.aranlucas.workers.dev/api/auth/token", {
+    method: "POST",
+    body: new URLSearchParams({ client_id: "pantry", client_secret: "fixture" }),
+  });
+
+  expect(response.status).toBe(401);
+  expect(await response.json()).toEqual({ error: "invalid_client" });
 });
