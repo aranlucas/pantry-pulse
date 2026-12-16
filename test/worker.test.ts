@@ -1,25 +1,52 @@
-import { parseSetCookie, stringifyCookie } from "cookie";
+import { login } from "./login";
+import { handleMcp } from "@/server/mcp-auth";
+import { generateKeyPair, exportJWK, SignJWT } from "jose";
 import { z } from "zod";
 
-import { SELF, env } from "cloudflare:test";
-import { assert, beforeEach, describe, expect, it, vi } from "vitest";
+import { SELF, env, createExecutionContext } from "cloudflare:test";
+import { assert, afterEach, vi, beforeEach, describe, expect, it } from "vitest";
 import { handleApi } from "@/server/http";
 import { applyAdjustment, getItem, linkItem, pruneInventoryEvents } from "@/server/repository";
 import { pantrySnapshotSchema } from "@/shared/pantry";
 
-const adminToken = "test-admin-token-with-enough-entropy";
-
+const dashboardSession = "session";
+let cookie: string;
 const deviceToken = "test-device-token-with-enough-entropy";
+const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+const resource = "https://example.test/mcp";
+let keys: CryptoKeyPair;
+let ecKeys: CryptoKeyPair;
+let mcpReadToken: string;
+let mcpWriteToken: string;
 
-const mcpReadToken = "test-mcp-read-token-with-enough-entropy";
+async function sign(fault = "", scope = "pantry:read") {
+  const alg = fault === "algorithm" ? "ES256" : "RS256";
 
-const mcpWriteToken = "test-mcp-write-token-with-enough-entropy";
+  return new SignJWT({ client_id: "test", scope })
+    .setProtectedHeader({ alg, typ: "at+jwt", kid: alg })
+    .setSubject(fault === "subject" ? "other" : "operator")
+    .setAudience(fault === "audience" ? "https://other.test" : resource)
+    .setIssuer(fault === "issuer" ? "https://other.test" : issuer)
+    .setIssuedAt()
+    .setExpirationTime(fault === "expiry" ? 1 : "5m")
+    .sign(
+      fault === "signature"
+        ? (await generateKeyPair(alg)).privateKey
+        : (alg === "ES256" ? ecKeys : keys).privateKey,
+    );
+}
 
-type AuthorizationHeader = { Authorization: string };
+afterEach(() => vi.unstubAllGlobals());
 
 type CountRow = { count: number };
 
-function authorization(token: string): AuthorizationHeader {
+type TestHeaders = { Cookie: string; Origin: string } | { Authorization: string };
+
+function authorization(token: string): TestHeaders {
+  if (token === dashboardSession) {
+    return { Cookie: cookie, Origin: "https://example.test" };
+  }
+
   return { Authorization: `Bearer ${token}` };
 }
 
@@ -57,16 +84,20 @@ function mcpRequest<T>(
   id: number,
   token = mcpWriteToken,
 ): Promise<Response> {
-  return SELF.fetch("https://pantry-pulse.workers.dev/mcp", {
-    method: "POST",
-    headers: {
-      ...authorization(token),
-      Accept: "application/json, text/event-stream",
-      "Content-Type": "application/json",
-      Host: "pantry-pulse.workers.dev",
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-  });
+  return handleMcp(
+    new Request(resource, {
+      method: "POST",
+      headers: {
+        ...authorization(token),
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        Host: "example.test",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+    }),
+    env,
+    createExecutionContext(),
+  );
 }
 
 const jsonValueSchema = z.json();
@@ -92,7 +123,7 @@ async function mcpJson(response: Response): Promise<JsonValue> {
 
 async function snapshotQueueLine(itemId: string) {
   const response = await SELF.fetch("https://example.test/api/snapshot", {
-    headers: authorization(adminToken),
+    headers: authorization(dashboardSession),
   });
 
   expect(response.status).toBe(200);
@@ -154,93 +185,66 @@ function pausedBatch(db: D1Database) {
 }
 
 describe("Pantry Pulse Worker", () => {
-  beforeEach(seedItems);
+  beforeEach(async () => {
+    keys ??= await generateKeyPair("RS256");
+    ecKeys ??= await generateKeyPair("ES256");
+    await seedItems();
+    cookie = await login();
+    const jwk = await exportJWK(keys.publicKey);
+    const ec = await exportJWK(ecKeys.publicKey);
+    vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+      if ((input instanceof Request ? input.url : String(input)) !== issuer + "/jwks") {
+        throw new Error("Unexpected JWKS endpoint");
+      }
 
-  it("requires both the tab identifier and its HttpOnly session cookie for dashboard access", async () => {
-    const sessionUrl = "https://example.test/api/session";
-    const snapshotUrl = "https://example.test/api/snapshot";
-
-    const denied = await SELF.fetch(sessionUrl, {
-      method: "POST",
-      headers: authorization(deviceToken),
+      return Promise.resolve(
+        Response.json({
+          keys: [
+            { ...jwk, kid: "RS256", alg: "RS256" },
+            { ...ec, kid: "ES256", alg: "ES256" },
+          ],
+        }),
+      );
     });
-
-    expect(denied.status).toBe(401);
-    expect(denied.headers.has("Set-Cookie")).toBe(false);
-
-    const opened = await SELF.fetch(sessionUrl, {
-      method: "POST",
-      headers: authorization(adminToken),
-    });
-
-    expect(opened.status).toBe(200);
-    const { tabId } = z.object({ tabId: z.uuidv4() }).parse(await opened.json());
-    const issued = parseSetCookie(z.string().parse(opened.headers.get("Set-Cookie")));
-    expect(issued).toMatchObject({ httpOnly: true, secure: true, sameSite: "strict" });
-    expect(issued.value).not.toBe(adminToken);
-    const cookie = stringifyCookie({ [issued.name]: issued.value });
-    const headers = { Cookie: cookie, "X-Pantry-Tab": tabId };
-
-    expect((await SELF.fetch(snapshotUrl, { headers })).status).toBe(200);
-    expect((await SELF.fetch(snapshotUrl, { headers: { Cookie: cookie } })).status).toBe(401);
-    expect((await SELF.fetch(snapshotUrl, { headers: { "X-Pantry-Tab": tabId } })).status).toBe(
-      401,
-    );
-    expect(
-      (
-        await SELF.fetch(snapshotUrl, {
-          headers: { ...headers, "X-Pantry-Tab": crypto.randomUUID() },
-        })
-      ).status,
-    ).toBe(401);
-
-    const rotated = await handleApi(new Request(snapshotUrl, { headers }), {
-      ...env,
-      ADMIN_TOKEN: crypto.randomUUID(),
-    });
-
-    expect(rotated.status).toBe(401);
-
-    const locked = await SELF.fetch(sessionUrl, { method: "DELETE", headers });
-    expect(locked.status).toBe(200);
-    expect(parseSetCookie(z.string().parse(locked.headers.get("Set-Cookie")))).toMatchObject({
-      name: issued.name,
-      path: issued.path,
-      maxAge: 0,
-    });
+    mcpReadToken = await sign();
+    mcpWriteToken = await sign("", "pantry:read pantry:write");
   });
 
-  it("rejects a dashboard session after its 24-hour lifetime", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
+  it.each(["issuer", "audience", "expiry", "signature", "algorithm"])(
+    "rejects MCP %s",
+    async (fault) => {
+      expect((await mcpRequest("tools/list", {}, 1, await sign(fault))).status).toBe(401);
+    },
+  );
 
-    try {
-      vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+  it("checks MCP subject and read scope", async () => {
+    expect((await mcpRequest("tools/list", {}, 1, await sign("subject"))).status).toBe(403);
+    expect((await mcpRequest("tools/list", {}, 1, await sign("", "openid"))).status).toBe(403);
+  });
 
-      const opened = await handleApi(
-        new Request("https://example.test/api/session", {
-          method: "POST",
-          headers: authorization(adminToken),
-        }),
-        env,
-      );
+  it("publishes MCP metadata and CORS headers", async () => {
+    const metadata = await SELF.fetch(
+      "https://example.test/.well-known/oauth-protected-resource/mcp",
+    );
 
-      const { tabId } = z.object({ tabId: z.uuidv4() }).parse(await opened.json());
-      const issued = parseSetCookie(z.string().parse(opened.headers.get("Set-Cookie")));
+    expect(await metadata.json()).toMatchObject({
+      resource,
+      authorization_servers: [issuer],
+      scopes_supported: ["pantry:read", "pantry:write"],
+    });
 
-      const headers = {
-        Cookie: stringifyCookie({ [issued.name]: issued.value }),
-        "X-Pantry-Tab": tabId,
-      };
+    const preflight = await SELF.fetch(resource, {
+      method: "OPTIONS",
+      headers: { Origin: "https://example.test" },
+    });
 
-      const snapshot = () =>
-        handleApi(new Request("https://example.test/api/snapshot", { headers }), env);
-
-      vi.setSystemTime(new Date("2026-12-02T09:59:59Z"));
-      expect((await snapshot()).status).toBe(200);
-      vi.setSystemTime(new Date("2026-12-02T10:00:00Z"));
-      expect((await snapshot()).status).toBe(401);
-    } finally {
-      vi.useRealTimers();
+    for (const header of [
+      "Authorization",
+      "Content-Type",
+      "MCP-Protocol-Version",
+      "Mcp-Session-Id",
+    ]) {
+      expect(preflight.headers.get("Access-Control-Allow-Headers")).toContain(header);
     }
   });
 
@@ -251,10 +255,9 @@ describe("Pantry Pulse Worker", () => {
 
     const denied = await SELF.fetch("https://example.test/api/snapshot");
     expect(denied.status).toBe(401);
-    expect(denied.headers.get("WWW-Authenticate")).toContain("Bearer");
 
     const allowed = await SELF.fetch("https://example.test/api/snapshot", {
-      headers: authorization(adminToken),
+      headers: authorization(dashboardSession),
     });
 
     expect(allowed.status).toBe(200);
@@ -268,7 +271,7 @@ describe("Pantry Pulse Worker", () => {
     const eventId = "evt-conflict-01";
     expect(
       (
-        await postJson("/api/items/itm-coffee/adjust", adminToken, {
+        await postJson("/api/items/itm-coffee/adjust", dashboardSession, {
           eventId,
           delta: 1,
           reason: "first",
@@ -276,7 +279,7 @@ describe("Pantry Pulse Worker", () => {
       ).status,
     ).toBe(200);
 
-    const conflict = await postJson("/api/items/itm-coffee/adjust", adminToken, {
+    const conflict = await postJson("/api/items/itm-coffee/adjust", dashboardSession, {
       eventId,
       delta: 2,
       reason: "second",
@@ -290,8 +293,8 @@ describe("Pantry Pulse Worker", () => {
     const payload = { eventId: "evt-concurrent-01", delta: 1, reason: "concurrent retry" };
 
     const responses = await Promise.all([
-      postJson("/api/items/itm-coffee/adjust", adminToken, payload),
-      postJson("/api/items/itm-coffee/adjust", adminToken, payload),
+      postJson("/api/items/itm-coffee/adjust", dashboardSession, payload),
+      postJson("/api/items/itm-coffee/adjust", dashboardSession, payload),
     ]);
 
     expect(responses.map((response) => response.status)).toEqual([200, 200]);
@@ -308,7 +311,7 @@ describe("Pantry Pulse Worker", () => {
 
   it("preserves idempotency after detailed events are compacted", async () => {
     const payload = { eventId: "evt-archived-001", delta: 1, reason: "old accepted scan" };
-    const first = await postJson("/api/items/itm-coffee/adjust", adminToken, payload);
+    const first = await postJson("/api/items/itm-coffee/adjust", dashboardSession, payload);
     expect(first.status).toBe(200);
     expect(await first.json()).toMatchObject({
       eventId: payload.eventId,
@@ -327,7 +330,7 @@ describe("Pantry Pulse Worker", () => {
       await env.DB.prepare("SELECT COUNT(*) AS count FROM event_tombstones").first(),
     ).toMatchObject({ count: 1 });
 
-    const retry = await postJson("/api/items/itm-coffee/adjust", adminToken, payload);
+    const retry = await postJson("/api/items/itm-coffee/adjust", dashboardSession, payload);
     expect(retry.status).toBe(200);
     expect(await retry.json()).toMatchObject({ idempotentReplay: true, item: { quantity: 2 } });
   });
@@ -336,12 +339,12 @@ describe("Pantry Pulse Worker", () => {
     const eventId = "evt-concurrent-conflict";
 
     const responses = await Promise.all([
-      postJson("/api/items/itm-coffee/adjust", adminToken, {
+      postJson("/api/items/itm-coffee/adjust", dashboardSession, {
         eventId,
         delta: 1,
         reason: "choice one",
       }),
-      postJson("/api/items/itm-coffee/adjust", adminToken, {
+      postJson("/api/items/itm-coffee/adjust", dashboardSession, {
         eventId,
         delta: 2,
         reason: "choice two",
@@ -362,7 +365,7 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it("uses a separate device token and normalizes RFID scans", async () => {
-    const denied = await postJson("/api/device/scans", adminToken, {
+    const denied = await postJson("/api/device/scans", dashboardSession, {
       eventId: "evt-device-001",
       tagUid: "a1:b2:c3:d4",
       mode: "consume",
@@ -380,7 +383,7 @@ describe("Pantry Pulse Worker", () => {
     expect(await scan.json()).toMatchObject({ item: { id: "itm-coffee", quantity: 0 } });
 
     const snapshot = await SELF.fetch("https://example.test/api/snapshot", {
-      headers: authorization(adminToken),
+      headers: authorization(dashboardSession),
     });
 
     expect(await snapshot.json()).toMatchObject({
@@ -429,7 +432,6 @@ describe("Pantry Pulse Worker", () => {
 
     const fakeEnv = {
       ...env,
-      ADMIN_TOKEN: adminToken,
       ASSETS: env.ASSETS,
       DB: env.DB,
       DEVICE_ATTEMPT_RATE_LIMIT: {
@@ -448,8 +450,6 @@ describe("Pantry Pulse Worker", () => {
         },
       },
       DEVICE_TOKEN: deviceToken,
-      MCP_READ_TOKEN: mcpReadToken,
-      MCP_WRITE_TOKEN: mcpWriteToken,
     } satisfies Cloudflare.Env;
 
     const deviceRequest = <T>(payload: T) =>
@@ -498,14 +498,14 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it("requires provider references to be linked as an open pair", async () => {
-    const incomplete = await postJson("/api/items/itm-coffee/link", adminToken, {
+    const incomplete = await postJson("/api/items/itm-coffee/link", dashboardSession, {
       catalogProvider: "example-grocery",
     });
 
     expect(incomplete.status).toBe(422);
     expect(await incomplete.json()).toMatchObject({ error: { code: "incomplete_catalog_link" } });
 
-    const linked = await postJson("/api/items/itm-coffee/link", adminToken, {
+    const linked = await postJson("/api/items/itm-coffee/link", dashboardSession, {
       name: "House coffee",
       unit: "bag",
       onHand: 4,
@@ -606,7 +606,7 @@ describe("Pantry Pulse Worker", () => {
 
     expect(scan.status).toBe(201);
 
-    const correction = await postJson("/api/items/itm-coffee/link", adminToken, {
+    const correction = await postJson("/api/items/itm-coffee/link", dashboardSession, {
       name: "Stale edit",
       onHand: 4,
       expectedQuantity: 1,
@@ -625,8 +625,8 @@ describe("Pantry Pulse Worker", () => {
 
   it("returns one success and one conflict for dashboard corrections from the same count", async () => {
     const responses = await Promise.all([
-      postJson("/api/items/itm-coffee/link", adminToken, { onHand: 3, expectedQuantity: 1 }),
-      postJson("/api/items/itm-coffee/link", adminToken, { onHand: 4, expectedQuantity: 1 }),
+      postJson("/api/items/itm-coffee/link", dashboardSession, { onHand: 3, expectedQuantity: 1 }),
+      postJson("/api/items/itm-coffee/link", dashboardSession, { onHand: 4, expectedQuantity: 1 }),
     ]);
 
     expect(
@@ -641,7 +641,7 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it("journals large absolute corrections while limiting relative adjustments", async () => {
-    const raised = await postJson("/api/items/itm-coffee/link", adminToken, {
+    const raised = await postJson("/api/items/itm-coffee/link", dashboardSession, {
       onHand: 100_000,
       expectedQuantity: 1,
     });
@@ -649,7 +649,7 @@ describe("Pantry Pulse Worker", () => {
     expect(raised.status).toBe(200);
     expect(await raised.json()).toMatchObject({ item: { quantity: 100_000 } });
 
-    const lowered = await postJson("/api/items/itm-coffee/link", adminToken, {
+    const lowered = await postJson("/api/items/itm-coffee/link", dashboardSession, {
       onHand: 0,
       expectedQuantity: 100_000,
     });
@@ -660,7 +660,7 @@ describe("Pantry Pulse Worker", () => {
 
     expect(journal.results).toEqual([{ delta: -100_000 }, { delta: 99_999 }]);
 
-    const oversized = await postJson("/api/items/itm-coffee/adjust", adminToken, {
+    const oversized = await postJson("/api/items/itm-coffee/adjust", dashboardSession, {
       eventId: "evt-oversized-adjustment",
       delta: 1001,
     });
@@ -670,7 +670,7 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it("rolls back the correction journal when linking an already-used RFID tag", async () => {
-    const response = await postJson("/api/items/itm-oats/link", adminToken, {
+    const response = await postJson("/api/items/itm-oats/link", dashboardSession, {
       rfidUid: "A1B2C3D4",
       onHand: 4,
       expectedQuantity: 2,
@@ -802,25 +802,29 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it("challenges MCP requests without credentials", async () => {
-    const response = await SELF.fetch("https://pantry-pulse.workers.dev/mcp", {
+    const response = await SELF.fetch("https://example.test/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
     });
 
     expect(response.status).toBe(401);
-    expect(response.headers.get("WWW-Authenticate")).toBe('Bearer realm="pantry-pulse-mcp"');
+    expect(response.headers.get("WWW-Authenticate")).toContain(
+      'resource_metadata="https://example.test/.well-known/oauth-protected-resource/mcp"',
+    );
+    expect(response.headers.get("Access-Control-Expose-Headers")).toContain("WWW-Authenticate");
   });
 
   it.each([
-    ["dashboard", adminToken],
+    ["legacy read", "test-mcp-read-token-with-enough-entropy"],
+    ["legacy write", "test-mcp-write-token-with-enough-entropy"],
     ["device", deviceToken],
   ])("identifies a rejected %s token in the MCP challenge", async (_kind, token) => {
     const response = await mcpRequest("tools/list", {}, 99, token);
 
     expect(response.status).toBe(401);
     const challenge = response.headers.get("WWW-Authenticate");
-    expect(challenge).toMatch(/^Bearer realm="pantry-pulse-mcp"/);
+    expect(challenge).toMatch(/^Bearer /);
     expect(challenge).toContain('error="invalid_token"');
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
@@ -914,15 +918,15 @@ describe("Pantry Pulse Worker", () => {
       "pantry_snapshot",
       "shopping_queue_export",
     ]);
-    expect(readOnlyList.headers.has("Access-Control-Allow-Origin")).toBe(false);
+    expect(readOnlyList.headers.get("Access-Control-Allow-Origin")).toBe("https://example.test");
 
-    const foreignOrigin = await SELF.fetch("https://pantry-pulse.workers.dev/mcp", {
+    const foreignOrigin = await SELF.fetch("https://example.test/mcp", {
       method: "POST",
       headers: {
         ...authorization(mcpReadToken),
         Accept: "application/json, text/event-stream",
         "Content-Type": "application/json",
-        Host: "pantry-pulse.workers.dev",
+        Host: "example.test",
         Origin: "https://malicious.example",
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/list", params: {} }),
@@ -932,7 +936,7 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it("rejects malformed item paths and streamed bodies over the cap", async () => {
-    const malformed = await postJson("/api/items/%E0%A4%A/adjust", adminToken, {
+    const malformed = await postJson("/api/items/%E0%A4%A/adjust", dashboardSession, {
       eventId: "evt-bad-path-01",
       delta: 1,
       reason: "bad path",
@@ -944,7 +948,7 @@ describe("Pantry Pulse Worker", () => {
     const oversized = await SELF.fetch("https://example.test/api/items", {
       method: "POST",
       headers: {
-        ...authorization(adminToken),
+        ...authorization(dashboardSession),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ name: "x".repeat(17 * 1024) }),
@@ -989,7 +993,7 @@ describe("Pantry Pulse Worker", () => {
 
   it("reports only the newest applied change for a queued item", async () => {
     // Sequential on purpose: the second change must be the newer one.
-    const first = await postJson("/api/items/itm-coffee/adjust", adminToken, {
+    const first = await postJson("/api/items/itm-coffee/adjust", dashboardSession, {
       eventId: "evt-reason-first",
       delta: -1,
       reason: "evt-reason-first",
@@ -997,7 +1001,7 @@ describe("Pantry Pulse Worker", () => {
 
     expect(first.status).toBe(200);
 
-    const second = await postJson("/api/items/itm-coffee/adjust", adminToken, {
+    const second = await postJson("/api/items/itm-coffee/adjust", dashboardSession, {
       eventId: "evt-reason-second",
       delta: 1,
       reason: "evt-reason-second",
@@ -1013,7 +1017,7 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it("confirms an unchanged count without touching stock or the journal", async () => {
-    const confirmed = await postJson("/api/items/itm-coffee/link", adminToken, {
+    const confirmed = await postJson("/api/items/itm-coffee/link", dashboardSession, {
       onHand: 1,
       expectedQuantity: 1,
     });
@@ -1038,7 +1042,7 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it("rejects a stale count confirmation without recording it", async () => {
-    const stale = await postJson("/api/items/itm-coffee/link", adminToken, {
+    const stale = await postJson("/api/items/itm-coffee/link", dashboardSession, {
       onHand: 3,
       expectedQuantity: 3,
     });
@@ -1049,7 +1053,7 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it("records a count for absolute corrections but not for relative adjustments", async () => {
-    const adjusted = await postJson("/api/items/itm-coffee/adjust", adminToken, {
+    const adjusted = await postJson("/api/items/itm-coffee/adjust", dashboardSession, {
       eventId: "evt-relative-not-count",
       delta: -1,
       reason: "manual adjustment",
@@ -1058,7 +1062,7 @@ describe("Pantry Pulse Worker", () => {
     expect(adjusted.status).toBe(200);
     expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 0, countedAt: null });
 
-    const corrected = await postJson("/api/items/itm-coffee/link", adminToken, {
+    const corrected = await postJson("/api/items/itm-coffee/link", dashboardSession, {
       onHand: 1,
       expectedQuantity: 0,
     });
@@ -1079,7 +1083,7 @@ describe("Pantry Pulse Worker", () => {
   });
 
   it("records the initial count of a created item", async () => {
-    const created = await postJson("/api/items", adminToken, {
+    const created = await postJson("/api/items", dashboardSession, {
       id: "itm-flour",
       name: "Flour",
       unit: "bag",

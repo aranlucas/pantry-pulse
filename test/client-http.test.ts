@@ -13,11 +13,11 @@ describe("API error boundary", () => {
     [{ error: { message: "nested error" } }, 422, "nested error"],
     [{ message: "top error", error: { message: "nested error" } }, 400, "top error"],
     [{ message: 0, error: { message: "nested error" } }, 400, "Request failed (400)."],
-    [null, 401, "That token did not unlock this pantry."],
+    [null, 401, "Sign in to access this pantry."],
   ])("retains message precedence and fallbacks for %j", async (body, status, message) => {
     vi.stubGlobal("window", { setTimeout, clearTimeout });
     vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(body), { status })));
-    await expect(fetchSnapshot("test-token")).rejects.toThrow(message);
+    await expect(fetchSnapshot()).rejects.toThrow(message);
   });
 });
 
@@ -39,7 +39,7 @@ describe("count confirmation request", () => {
       return Promise.resolve(new Response(JSON.stringify({ item: {} }), { status: 200 }));
     });
 
-    await confirmCount("test-token", "itm/milk", 3);
+    await confirmCount("itm/milk", 3);
 
     expect(requests).toEqual([
       {
@@ -98,7 +98,7 @@ describe("dashboard adjustment retries", () => {
     "replays the same event after %s, then sends the next tap as a new change",
     async (_, failure) => {
       const sent = stubAdjustments(failure, applied, applied);
-      const adjuster = createAdjuster("test-token");
+      const adjuster = createAdjuster();
 
       await expect(adjuster.adjust("itm-milk", 1)).rejects.toBeInstanceOf(ApiError);
       await adjuster.adjust("itm-milk", 1);
@@ -114,7 +114,7 @@ describe("dashboard adjustment retries", () => {
 
   it.each([409, 422])("sends a new change after a definite HTTP %i rejection", async (status) => {
     const sent = stubAdjustments(rejected(status), applied);
-    const adjuster = createAdjuster("test-token");
+    const adjuster = createAdjuster();
 
     await expect(adjuster.adjust("itm-milk", -1)).rejects.toMatchObject({ status });
     await adjuster.adjust("itm-milk", -1);
@@ -124,7 +124,7 @@ describe("dashboard adjustment retries", () => {
 
   it("keeps an unconfirmed event for its item and direction while other changes succeed", async () => {
     const sent = stubAdjustments(offline, applied, applied, applied);
-    const adjuster = createAdjuster("test-token");
+    const adjuster = createAdjuster();
 
     await expect(adjuster.adjust("itm-milk", 1)).rejects.toMatchObject({ status: 0 });
     await adjuster.adjust("itm-milk", -1);
@@ -138,7 +138,7 @@ describe("dashboard adjustment retries", () => {
 
   it("sends a new change once a snapshot shows the unconfirmed event was applied", async () => {
     const sent = stubAdjustments(timedOut, timedOut, applied);
-    const adjuster = createAdjuster("test-token");
+    const adjuster = createAdjuster();
 
     await expect(adjuster.adjust("itm-milk", 1)).rejects.toMatchObject({ status: 408 });
     adjuster.settle(snapshotWithActivity("web-some-other-change"));
@@ -172,76 +172,22 @@ function stubBrowserSession(savedKey: string, savedValue: string) {
 describe("dashboard session upgrade", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("exchanges the legacy token once and restores subsequent reloads using the tab identifier", async () => {
-    const tabId = crypto.randomUUID();
+  it("clears legacy credentials without sending them and retries after an outage", async () => {
     const storage = stubBrowserSession("pantry-pulse-admin-token", "previous-admin-token");
 
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({ tabId, snapshot: {} }))
-      .mockResolvedValueOnce(Response.json({}));
-
-    vi.stubGlobal("fetch", fetchMock);
-
-    expect(await restoreSession()).toMatchObject({ phase: "ready", tabId });
-    expect(storage.has("pantry-pulse-admin-token")).toBe(false);
-    expect([...storage.values()]).toEqual([tabId]);
-    expect(await restoreSession()).toMatchObject({ phase: "ready", tabId });
-
-    const [loginUrl, login] = fetchMock.mock.calls[0] ?? [];
-    const [reloadUrl, reload] = fetchMock.mock.calls[1] ?? [];
-    expect(loginUrl).toBe("/api/session");
-    expect(new Headers(login?.headers).get("Authorization")).toBe("Bearer previous-admin-token");
-    expect(reloadUrl).toBe("/api/snapshot");
-    const headers = new Headers(reload?.headers);
-    expect(headers.get("X-Pantry-Tab")).toBe(tabId);
-    expect(headers.has("Authorization")).toBe(false);
-  });
-
-  it("retries a legacy exchange after a station outage on the next reload", async () => {
-    const tabId = crypto.randomUUID();
-    const storage = stubBrowserSession("pantry-pulse-admin-token", "previous-admin-token");
-
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
-      .mockResolvedValueOnce(Response.json({ tabId, snapshot: {} }));
-
-    vi.stubGlobal("fetch", fetchMock);
-
-    expect(await restoreSession()).toMatchObject({ phase: "locked" });
-    expect(storage.get("pantry-pulse-admin-token")).toBe("previous-admin-token");
-    expect(await restoreSession()).toMatchObject({ phase: "ready", tabId });
-    expect(storage.has("pantry-pulse-admin-token")).toBe(false);
-  });
-
-  it("restores the same tab on reload after a network failure", async () => {
-    const tabId = crypto.randomUUID();
-    const storage = stubBrowserSession("pantry-pulse-tab", tabId);
-
-    const fetchMock = vi
+    const request = vi
       .fn<typeof fetch>()
       .mockRejectedValueOnce(new TypeError("offline"))
       .mockResolvedValueOnce(Response.json({}));
 
-    vi.stubGlobal("fetch", fetchMock);
-
+    vi.stubGlobal("fetch", request);
     expect(await restoreSession()).toMatchObject({ phase: "locked" });
-    expect(storage.get("pantry-pulse-tab")).toBe(tabId);
-    expect(await restoreSession()).toMatchObject({ phase: "ready", tabId });
-  });
+    expect(storage.size).toBe(0);
+    expect(await restoreSession()).toMatchObject({ phase: "ready" });
 
-  it.each([
-    ["pantry-pulse-tab", 401],
-    ["pantry-pulse-admin-token", 403],
-  ] as const)("forgets rejected %s credentials on HTTP %i", async (key, status) => {
-    const storage = stubBrowserSession(key, crypto.randomUUID());
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({}, { status }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    expect(await restoreSession()).toMatchObject({ phase: "locked" });
-    expect(storage.has(key)).toBe(false);
-    expect(await restoreSession()).toEqual({ phase: "locked" });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    for (const [path, init] of request.mock.calls) {
+      expect(path).toBe("/api/snapshot");
+      expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+    }
   });
 });

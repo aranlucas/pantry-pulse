@@ -856,7 +856,6 @@ label {
   margin-top: 40px;
 }
 
-.access-form > label,
 .field-group > label {
   display: block;
   margin-bottom: 8px;
@@ -864,31 +863,6 @@ label {
   font-size: 11px;
 }
 
-.input-with-icon {
-  display: flex;
-  min-height: 52px;
-  align-items: center;
-  gap: 11px;
-  padding: 0 14px;
-  border: 1px solid var(--rule-dark);
-  background: var(--paper);
-  color: var(--muted);
-}
-
-.input-with-icon:focus-within {
-  border-color: var(--spinach);
-}
-
-.input-with-icon input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  font-size: 13px;
-}
-
-.input-with-icon input::placeholder,
 .field-group input::placeholder {
   color: #9aa19e;
 }

@@ -1,6 +1,6 @@
-import { getMcpAccess } from "./server/auth";
+import { handleMcp, metadataPath } from "./server/mcp-auth";
 import { handleApi } from "./server/http";
-import { createPantryMcpHandler } from "./server/mcp";
+
 import { assertDatabaseHealthy, pruneInventoryEvents } from "./server/repository";
 
 const contentSecurityPolicy = [
@@ -28,26 +28,6 @@ function secured(response: Response, includeCsp = false): Response {
   }
 
   return result;
-}
-
-function unauthorized(invalidToken: boolean): Response {
-  const challenge = 'Bearer realm="pantry-pulse-mcp"';
-
-  return new Response(
-    JSON.stringify({
-      error: { code: "unauthorized", message: "A valid bearer token is required" },
-    }),
-    {
-      status: 401,
-      headers: {
-        "Cache-Control": "no-store",
-        "Content-Type": "application/json; charset=utf-8",
-        "WWW-Authenticate": invalidToken
-          ? `${challenge}, error="invalid_token", error_description="Use the current MCP bearer token"`
-          : challenge,
-      },
-    },
-  );
 }
 
 async function pruneAndReport(db: D1Database): Promise<void> {
@@ -83,14 +63,12 @@ export default {
         }
       } else if (url.pathname.startsWith("/api/")) {
         response = await handleApi(request, env);
-      } else if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) {
-        const access = await getMcpAccess(request, env);
-
-        if (access === null || access === "invalid") {
-          response = unauthorized(access === "invalid");
-        } else {
-          response = await createPantryMcpHandler(env, access)(request, env, ctx);
-        }
+      } else if (
+        url.pathname === metadataPath ||
+        url.pathname === "/mcp" ||
+        url.pathname.startsWith("/mcp/")
+      ) {
+        response = await handleMcp(request, env, ctx);
       } else {
         response = secured(await env.ASSETS.fetch(request), true);
       }

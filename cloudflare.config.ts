@@ -21,7 +21,13 @@ export default defineConfig({
     },
     assets: {
       notFoundHandling: "single-page-application",
-      runWorkerFirst: ["/api/*", "/health", "/mcp", "/mcp/*"],
+      runWorkerFirst: [
+        "/api/*",
+        "/health",
+        "/mcp",
+        "/mcp/*",
+        "/.well-known/oauth-protected-resource/*",
+      ],
     },
     triggers: [
       triggers.scheduled({
@@ -29,10 +35,12 @@ export default defineConfig({
       }),
     ],
     env: {
-      ADMIN_TOKEN: bindings.secret(),
+      BETTER_AUTH_URL: bindings.secret(),
+      BETTER_AUTH_CLIENT_ID: bindings.secret(),
+      BETTER_AUTH_CLIENT_SECRET: bindings.secret(),
+      BETTER_AUTH_SECRET: bindings.secret(),
+      DASHBOARD_ADMIN_SUBS: bindings.secret(),
       DEVICE_TOKEN: bindings.secret(),
-      MCP_READ_TOKEN: bindings.secret(),
-      MCP_WRITE_TOKEN: bindings.secret(),
       DEVICE_ID: bindings.text("pantry-station-1"),
       DB: bindings.d1({
         name: "pantry-pulse",

@@ -1,85 +1,26 @@
-import {
-  fetchSnapshot,
-  isAuthError,
-  openSession,
-  tabHeaders,
-  type DashboardCredential,
-} from "./api";
+import { ApiError, fetchSnapshot } from "./api";
 import { errorMessage } from "./format";
 import type { PantrySnapshot } from "./types";
 
-export type ReadySession = {
-  phase: "ready";
-  tabId: string;
-  credential: DashboardCredential;
-  snapshot: PantrySnapshot;
-};
-
-export type InitialSession = ReadySession | { phase: "locked"; error?: string };
-
-// The tab ID selects a session. Its signed proof is held in an HttpOnly cookie.
-const tabKey = "pantry-pulse-tab";
-const legacyKey = "pantry-pulse-admin-token";
-
-export function rememberTab(tabId: string | null): void {
-  try {
-    if (tabId === null) {
-      window.sessionStorage.removeItem(tabKey);
-    } else {
-      window.sessionStorage.setItem(tabKey, tabId);
-    }
-
-    window.sessionStorage.removeItem(legacyKey);
-  } catch {
-    // The current page can still use its session if storage is disabled.
-  }
-}
-
-export async function unlockPantry(token: string): Promise<ReadySession> {
-  const { tabId, snapshot } = await openSession(token);
-
-  if (navigator.cookieEnabled && window.isSecureContext) {
-    rememberTab(tabId);
-
-    return { phase: "ready", tabId, credential: tabHeaders(tabId), snapshot };
-  }
-
-  rememberTab(null);
-
-  return { phase: "ready", tabId, credential: token, snapshot };
-}
+export type InitialSession =
+  | { phase: "ready"; snapshot: PantrySnapshot }
+  | { phase: "locked"; error?: string };
 
 export async function restoreSession(): Promise<InitialSession> {
-  let tabId: string | null;
-  let legacyToken: string | null;
-
   try {
-    tabId = window.sessionStorage.getItem(tabKey);
-    legacyToken = window.sessionStorage.getItem(legacyKey);
+    window.sessionStorage.removeItem("pantry-pulse-admin-token");
+    window.sessionStorage.removeItem("pantry-pulse-tab");
   } catch {
-    return { phase: "locked" };
+    // Browser storage is optional. Only the HttpOnly cookie authenticates requests.
   }
 
   try {
-    if (tabId) {
-      const credential = tabHeaders(tabId);
-      const snapshot = await fetchSnapshot(credential);
-
-      if (legacyToken) {
-        rememberTab(tabId);
-      }
-
-      return { phase: "ready", tabId, credential, snapshot };
-    }
-
-    if (legacyToken) {
-      return await unlockPantry(legacyToken);
-    }
-
-    return { phase: "locked" };
+    return { phase: "ready", snapshot: await fetchSnapshot() };
   } catch (cause) {
-    if (isAuthError(cause)) {
-      rememberTab(null);
+    if (cause instanceof ApiError && cause.status === 401) {
+      return window.location.search.includes("signin=failed")
+        ? { phase: "locked", error: "Sign-in failed. Check that your account has pantry access." }
+        : { phase: "locked" };
     }
 
     return { phase: "locked", error: errorMessage(cause, "Could not reopen the pantry.") };

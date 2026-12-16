@@ -7,7 +7,6 @@ import {
   isAuthError,
   isUncertainWrite,
   linkItem,
-  type DashboardCredential,
 } from "./api";
 import { Dashboard } from "./dashboard";
 import { errorMessage } from "./format";
@@ -20,17 +19,11 @@ const uncertainWrite =
 
 type OpenPantryProps = {
   initialSnapshot: PantrySnapshot;
-  credential: DashboardCredential;
   isCurrent: () => boolean;
   onLock: (error?: string) => void;
 };
 
-export function OpenPantry({
-  initialSnapshot,
-  credential,
-  isCurrent,
-  onLock,
-}: OpenPantryProps): ReactNode {
+export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryProps): ReactNode {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
   const [expandedItemId, setExpandedItemId] = useState(initialSnapshot.items[0]?.id ?? null);
   const [pendingItemId, setPendingItemId] = useState<string | null>(null);
@@ -39,13 +32,13 @@ export function OpenPantry({
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  // One per session: OpenPantry remounts for each tab ID, so event IDs never cross sessions.
-  const [adjuster] = useState(() => createAdjuster(credential));
+  // One per session: OpenPantry remounts after sign-in, so event IDs never cross sessions.
+  const [adjuster] = useState(() => createAdjuster());
   const revision = useRef(0);
 
   function reportError(cause: unknown, message: string): void {
     if (isAuthError(cause)) {
-      onLock(errorMessage(cause, "That token did not unlock this pantry."));
+      onLock(errorMessage(cause, "Sign in to access this pantry."));
     } else {
       setError(message);
     }
@@ -55,7 +48,7 @@ export function OpenPantry({
     const request = ++revision.current;
 
     try {
-      const next = await fetchSnapshot(credential);
+      const next = await fetchSnapshot();
       adjuster.settle(next);
 
       if (!isCurrent() || request !== revision.current) {
@@ -145,7 +138,7 @@ export function OpenPantry({
   function confirm(item: ShoppingItem): Promise<void> {
     return updateCount(
       item.itemId,
-      () => confirmCount(credential, item.itemId, item.quantity),
+      () => confirmCount(item.itemId, item.quantity),
       `${item.name} count confirmed.`,
       "The count could not be confirmed.",
       "The count was confirmed, but the pantry could not refresh. Try again to refresh.",
@@ -157,10 +150,10 @@ export function OpenPantry({
     setError(null);
 
     try {
-      await linkItem(credential, itemId, input);
+      await linkItem(itemId, input);
     } catch (cause) {
       if (isCurrent() && isAuthError(cause)) {
-        onLock(errorMessage(cause, "That token did not unlock this pantry."));
+        onLock(errorMessage(cause, "Sign in to access this pantry."));
 
         return;
       }

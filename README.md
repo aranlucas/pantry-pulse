@@ -44,7 +44,7 @@ pnpm install --frozen-lockfile
 cp .dev.vars.example .dev.vars
 ```
 
-Replace every token in `.dev.vars` with a high-entropy value. Apply the local D1 migration and seed the sample pantry before starting the development server:
+Replace the device token in `.dev.vars` with a high-entropy value. Apply the local D1 migration and seed the sample pantry before starting the development server:
 
 ```bash
 pnpm db:migrate:local
@@ -52,7 +52,29 @@ pnpm db:seed:local
 pnpm dev
 ```
 
-`pnpm dev` starts Vite with the Cloudflare plugin through [Portless](https://github.com/vercel-labs/portless) (a dev dependency); its first run may ask for `sudo` to bind port 443 and trust a local certificate. Open `https://pantry-pulse.localhost`; the same server serves the dashboard and runs `/api`, `/health`, and `/mcp` in the Workers runtime. The dashboard asks for `ADMIN_TOKEN` from `.dev.vars`.
+`pnpm dev` starts Vite with the Cloudflare plugin through [Portless](https://github.com/vercel-labs/portless) (a dev dependency); its first run may ask for `sudo` to bind port 443 and trust a local certificate. Open `https://pantry-pulse.localhost`; the same server serves the dashboard and runs `/api`, `/health`, and `/mcp` in the Workers runtime. The dashboard uses shared sign-in. Inventory API calls require the dashboard session.
+
+### Dashboard sign-in
+
+Create a confidential web client for each environment in [Auth operator](https://auth.aranlucas.workers.dev/account/operator). Select authorization code, PKCE, `client_secret_basic` and scopes `openid profile email`. Register the exact redirect for each client.
+
+| Environment | Redirect                                                                 |
+| ----------- | ------------------------------------------------------------------------ |
+| Local       | `https://pantry-pulse.localhost/api/auth/callback/sidequest`             |
+| Worker      | `https://pantry-pulse.aranlucas.workers.dev/api/auth/callback/sidequest` |
+
+Better Auth 1.7 uses the core social callback for generic OAuth. Logout is local and needs no post-logout URL. Set the following in local `.dev.vars` and as secrets on the deployed `pantry-pulse` Worker.
+
+- `BETTER_AUTH_URL` is the matching browser origin without the path or trailing slash.
+- `BETTER_AUTH_CLIENT_ID` and `BETTER_AUTH_CLIENT_SECRET` come from that environment's registration.
+- Generate a separate `BETTER_AUTH_SECRET` per environment with `openssl rand -hex 32`.
+- Set `DASHBOARD_ADMIN_SUBS` to comma-separated shared Auth user IDs (`sub`) for existing operators. An empty list blocks sign-in.
+
+Apply migration 0004 before enabling sign-in. It adds Better Auth tables to D1. Inventory has no user keys and needs no mapping. Existing dashboard sessions must sign in again.
+
+### Assistant access
+
+Remove the old connector and add `https://pantry-pulse.aranlucas.workers.dev/mcp` using OAuth after the shared Auth resource is registered and the Worker is updated. The connector discovers Auth at `/.well-known/oauth-protected-resource/mcp`, registers dynamically and prompts for consent. Request `pantry:read` for snapshot and queue export, plus `pantry:write` for adjustments and item linking. Both paths check the same operator list. The audience is the exact configured Worker origin plus `/mcp`. A local connector needs its own resource registration.
 
 The Cloudflare plugin and local D1 scripts share `.cloudflare/state/`, configured with `persistState` in `vite.config.ts`. The scripts pass `--persist-to .cloudflare/state` because `cf` resource commands otherwise use a machine-wide state directory.
 
@@ -91,7 +113,7 @@ On the hosted Ubuntu image, `e2e` downloads the pinned Chromium headless shell
 when it prepares the test run.
 
 ```bash
-cp .dev.vars.example .dev.vars
+cp e2e/fixture.vars .dev.vars
 pnpm db:migrate:local
 pnpm db:seed:local
 pnpm exec e2e run
