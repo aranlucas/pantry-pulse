@@ -60,7 +60,13 @@ export function dashboardAuth(env: Cloudflare.Env, withProvider: boolean) {
     database: env.DB,
     account: { encryptOAuthTokens: true, accountLinking: { enabled: false } },
     session: { expiresIn: 86400, disableSessionRefresh: true },
-    advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
+    advanced: {
+      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+      // Better Auth caches its schema check per instance, and Workers build one per
+      // request, so it would re-read the whole D1 schema on every call. The
+      // dashboard tests compare the migrations with the expected schema instead.
+      database: { validateSchema: false, joins: true },
+    },
     rateLimit: { enabled: !browserTest, storage: "database" },
     plugins: withProvider
       ? [

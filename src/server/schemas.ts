@@ -51,6 +51,10 @@ export const deviceScanSchema = z.object({
   tagUid: rfidUidSchema,
   mode: z.enum(["restock", "consume"]),
   amount: z.number().int().min(1).max(100).default(1),
+  // Clock-free time: how long before this request the scan happened. The station
+  // drops scans rejected with 4xx, so an implausible age is clamped, not refused.
+  ageMs: z.number().min(0).optional(),
+  ageIsMinimum: z.boolean().default(false),
 });
 
 export const linkItemSchema = z
@@ -79,4 +83,21 @@ export const mcpLinkSchema = linkItemSchema.extend({
 
 export const shoppingExportSchema = z.object({
   format: z.enum(["markdown", "json"]).default("markdown"),
+});
+
+export const snapshotQuerySchema = z.object({
+  search: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .optional()
+    .describe("Only items whose name contains every one of these words"),
+  status: z
+    .enum(["all", "low", "needs_check"])
+    .default("all")
+    .describe("low: below target. needs_check: count not confirmed recently"),
+  limit: z.number().int().min(1).max(200).default(100),
+  offset: z.number().int().min(0).default(0).describe("Pass nextOffset to read the next page"),
+  activity: z.number().int().min(0).max(30).default(0).describe("How many recent changes to add"),
 });

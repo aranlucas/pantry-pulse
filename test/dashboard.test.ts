@@ -1,6 +1,8 @@
 import { env } from "cloudflare:test";
+import { getMigrations } from "better-auth/db/migration";
 import { afterEach, expect, it, vi } from "vitest";
 import { handleApi } from "@/server/http";
+import { dashboardAuth } from "@/server/dashboard-session";
 import { login, config } from "./login";
 
 const origin = config.BETTER_AUTH_URL;
@@ -103,4 +105,13 @@ it("rejects body credentials at the mock token endpoint", async () => {
 
   expect(response.status).toBe(401);
   expect(await response.json()).toEqual({ error: "invalid_client" });
+});
+
+// The Worker turns off Better Auth's per-request schema check, so an upgrade that
+// needs new tables or columns has to fail here instead of at sign-in.
+it("has every table and column Better Auth expects", async () => {
+  const { auth } = dashboardAuth(config, true);
+  const { toBeCreated, toBeAdded } = await getMigrations(auth.options);
+
+  expect({ toBeCreated, toBeAdded }).toEqual({ toBeCreated: [], toBeAdded: [] });
 });

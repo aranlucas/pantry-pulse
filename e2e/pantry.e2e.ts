@@ -177,3 +177,28 @@ test("a delayed refresh cannot replace newer stock", async ({ app, screen, brows
   await screen.getByLabel("Pantry item").selectOption({ value: "itm-coffee" });
   await expect(screen.getByLabel("On hand")).toHaveValue("3");
 });
+
+test("shows stock changed elsewhere when the tab becomes visible again", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in").tap();
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
+
+  const status = await browser.evaluate(async () => {
+    const response = await fetch("/api/items/itm-coffee/adjust", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ eventId: `web-${crypto.randomUUID()}`, delta: 2 }),
+    });
+
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    return response.status;
+  });
+
+  expect(status).toBe(200);
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("3");
+});

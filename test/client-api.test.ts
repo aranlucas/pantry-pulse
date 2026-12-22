@@ -18,6 +18,7 @@ const workerSnapshot = {
       catalogProvider: "example-grocery",
       providerItemId: "sku-1",
       countedAt: "2026-09-15T00:00:00.000Z",
+      countDoubtedAt: null,
       createdAt: "2026-09-01T00:00:00.000Z",
       updatedAt: "2026-09-17T00:00:00.000Z",
     },
@@ -33,6 +34,7 @@ const workerSnapshot = {
       catalogProvider: "example-grocery",
       providerItemId: "sku-1",
       countedAt: "2026-09-15T00:00:00.000Z",
+      countDoubtedAt: null,
       countStatus: "counted",
       lastChange: {
         delta: -1,
@@ -53,6 +55,8 @@ const workerSnapshot = {
       reason: "manual adjustment",
       deviceId: null,
       createdAt: "2026-09-17T00:00:00.000Z",
+      occurredAt: null,
+      alreadyCounted: false,
     },
     {
       eventId: "evt-restock",
@@ -64,6 +68,8 @@ const workerSnapshot = {
       reason: "RFID consume",
       deviceId: "pantry-station-1",
       createdAt: "2026-09-16T00:00:00.000Z",
+      occurredAt: null,
+      alreadyCounted: false,
     },
   ],
 } as const;

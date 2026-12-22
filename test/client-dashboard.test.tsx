@@ -20,6 +20,7 @@ const snapshot: PantrySnapshot = {
       catalogProvider: "example-grocery",
       providerItemId: "sku-1",
       countedAt: null,
+      countDoubtedAt: null,
       createdAt: "2026-09-01T00:00:00.000Z",
       updatedAt: "2026-09-17T00:00:00.000Z",
     },
@@ -33,6 +34,7 @@ const snapshot: PantrySnapshot = {
       catalogProvider: null,
       providerItemId: null,
       countedAt: "2026-09-16T12:00:00.000Z",
+      countDoubtedAt: null,
       createdAt: "2026-09-01T00:00:00.000Z",
       updatedAt: "2026-09-17T00:00:00.000Z",
     },
@@ -48,6 +50,7 @@ const snapshot: PantrySnapshot = {
       catalogProvider: "example-grocery",
       providerItemId: "sku-1",
       countedAt: null,
+      countDoubtedAt: null,
       countStatus: "needs_check",
       lastChange: {
         delta: -1,
@@ -68,6 +71,8 @@ const snapshot: PantrySnapshot = {
       reason: "manual adjustment",
       deviceId: null,
       createdAt: "2026-09-17T00:00:00.000Z",
+      occurredAt: null,
+      alreadyCounted: false,
     },
   ],
 };
@@ -131,6 +136,23 @@ describe("activity direction", () => {
   });
 });
 
+it("shows when a late scan happened and that the count already included it", () => {
+  const original = snapshot.recentActivity[0];
+
+  if (!original) {
+    throw new Error("Missing activity fixture");
+  }
+
+  const occurredAt = "2026-09-15T08:00:00.000Z";
+
+  const html = renderToStaticMarkup(
+    <ActivitySection events={[{ ...original, occurredAt, alreadyCounted: true }]} />,
+  );
+
+  expect(html).toContain(`dateTime="${occurredAt}"`);
+  expect(html).toContain("Already in your count");
+});
+
 function renderReceipt(item: ShoppingItem, pendingItemId: string | null = null): string {
   return renderToStaticMarkup(
     <ShoppingReceipt items={[item]} pendingItemId={pendingItemId} onConfirmCount={() => {}} />,
@@ -161,6 +183,7 @@ describe("shopping queue reasons", () => {
     const html = renderReceipt({
       ...queued,
       countedAt: "2026-09-16T12:00:00.000Z",
+      countDoubtedAt: null,
       countStatus: "counted",
       lastChange: null,
     });
@@ -174,6 +197,16 @@ describe("shopping queue reasons", () => {
     const html = renderReceipt({ ...queued, countedAt: "2026-08-01T12:00:00.000Z" });
 
     expect(html).toContain("Count needs a check · last counted ");
+  });
+
+  it("says why a recent count needs a check after a late scan", () => {
+    const html = renderReceipt({
+      ...queued,
+      countedAt: "2026-09-16T12:00:00.000Z",
+      countDoubtedAt: "2026-09-16T18:00:00.000Z",
+    });
+
+    expect(html).toContain("a late scan may already be in it");
   });
 
   it("disables count confirmation while another command is pending", () => {

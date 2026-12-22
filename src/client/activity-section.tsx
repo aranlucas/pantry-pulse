@@ -29,6 +29,7 @@ export function ActivitySection({ events }: ActivitySectionProps): ReactNode {
           <tbody>
             {events.map((event) => {
               const consumed = event.delta < 0;
+              const happenedAt = event.occurredAt ?? event.createdAt;
 
               return (
                 <tr className="activity-row" key={event.eventId}>
@@ -42,11 +43,15 @@ export function ActivitySection({ events }: ActivitySectionProps): ReactNode {
                   </td>
                   <td className="activity-item">
                     <strong>{event.itemName}</strong>
-                    <small>{formatRfidUid(event.rfidUid)}</small>
+                    <small>
+                      {event.alreadyCounted
+                        ? "Already in your count"
+                        : formatRfidUid(event.rfidUid)}
+                    </small>
                   </td>
                   <td className="activity-source">{formatActivitySource(event.source)}</td>
                   <td className="activity-time">
-                    <time dateTime={event.createdAt}>{formatDate(event.createdAt)}</time>
+                    <time dateTime={happenedAt}>{formatDate(happenedAt)}</time>
                   </td>
                 </tr>
               );

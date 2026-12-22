@@ -19,15 +19,21 @@ A non-null `onHand` is an absolute stock correction. Send `expectedQuantity` wit
 
 Any non-null `onHand`, including one equal to the current count, also records `countedAt`: the last time someone stated the absolute count. An unchanged count updates `countedAt` only and adds no inventory event. Item creation records the initial count. Station scans and +/- adjustments are relative changes and never confirm a total. The shopping queue's **Count is right** button sends `{ "onHand": n, "expectedQuantity": n }`, so a count that changed since the page loaded gets the same `409 inventory_conflict`.
 
+### Scans that arrive late
+
+An offline station uploads its scans later, each with its age. A scan made before the item's last count is journaled but does not change stock, because that count already included it; activity shows it as **Already in your count**. After a reboot the station knows only the least age a queued scan can have. If that cannot place the scan before the count, the Worker applies it and sets `countDoubtedAt`, so the item needs a check until someone counts it again. Stations on older firmware send no age, and their scans apply on arrival as before. Deploy the Worker before reflashing the station.
+
 ## Shopping queue
 
-Each queue line in `/api/snapshot`, MCP `pantry_snapshot`, and MCP `shopping_queue_export` explains why the item is on the list:
+Each queue line in `/api/snapshot` and MCP `shopping_queue_export` explains why the item is on the list:
 
 - `quantity` and `targetQuantity`: the item is queued because it has `quantity` of `targetQuantity`. `quantityNeeded` is the difference.
 - `lastChange`: the most recent applied inventory event (`delta`, `source`, `reason`, `createdAt`), or `null` once the item's history has passed the 90-day retention window.
-- `countedAt` and `countStatus`: `counted` when the count was stated within the last 14 days, otherwise `needs_check`, including items that have never been counted.
+- `countedAt` and `countStatus`: `counted` when the count was stated within the last 14 days, otherwise `needs_check`, including items that have never been counted and counts a late scan put in doubt.
 
 The markdown export appends `(have 1 of 2; counted 2026-11-03)` or `(have 1 of 2; count needs a check)` to each checklist line. The JSON export contains the full queue lines.
+
+MCP `pantry_snapshot` reads the inventory itself. It takes `search` (words in the name), `status` (`all`, `low`, `needs_check`), `limit` (100 by default), `offset`, and `activity` (how many recent changes to include, none by default). `summary` always covers the whole pantry; `matchedCount` and `nextOffset` say how much of the match one page holds.
 
 ## Local development
 
@@ -82,8 +88,9 @@ For a deployed D1 database, review the migration and run the remote commands exp
 
 ```bash
 pnpm db:migrate:remote
-pnpm db:seed:remote
 ```
+
+Apply new migrations before deploying the Worker that uses them; migration 0005 adds columns that every inventory read needs. `pnpm db:seed:remote` adds the seven sample items, so run it only against an empty trial database.
 
 The remote commands require `pnpm cf auth login` or a `CLOUDFLARE_API_TOKEN` and operate on the database UUID declared in `cloudflare.config.ts`. `cf` D1 commands default to remote resources; the local scripts explicitly pass `--local`. If you provision a different database, update its ID in both the config and the database scripts in `package.json`.
 
@@ -100,11 +107,11 @@ pnpm check
 pnpm test
 ```
 
-`pnpm check` runs formatting, linting, type checking, and `cf deploy --dry-run`,
+`pnpm check` generates Worker types, then runs formatting, linting, type checking, and `cf deploy --dry-run`,
 which builds the application and validates the upload without sending it.
 `pnpm test` runs the `client` (Node) and `worker` (Workers runtime) Vitest
-projects. Type checking generates ignored Worker declarations under
-`.cloudflare/types/` first.
+projects. The generated Worker declarations live in the ignored
+`.cloudflare/types/`.
 
 Run the Chromium suite in a disposable checkout with the example credentials
 and its own local D1 database. On a fresh Linux installation, first run

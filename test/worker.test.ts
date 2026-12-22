@@ -7,6 +7,7 @@ import { SELF, env, createExecutionContext } from "cloudflare:test";
 import { assert, afterEach, vi, beforeEach, describe, expect, it } from "vitest";
 import { handleApi } from "@/server/http";
 import { applyAdjustment, getItem, linkItem, pruneInventoryEvents } from "@/server/repository";
+import type { snapshotQuerySchema } from "@/server/schemas";
 import { pantrySnapshotSchema } from "@/shared/pantry";
 
 const dashboardSession = "session";
@@ -152,6 +153,59 @@ async function exportQueue(format: "markdown" | "json", id: number) {
 function daysAgo(days: number): string {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 }
+
+type LateScan = { mode: "restock" | "consume"; ageMs?: number; ageIsMinimum?: boolean };
+
+type SnapshotQuery = z.infer<typeof snapshotQuerySchema>;
+
+const hour = 60 * 60 * 1000;
+
+async function countedHoursAgo(hours: number, quantity: number): Promise<string> {
+  const countedAt = daysAgo(hours / 24);
+  await env.DB.prepare(
+    "UPDATE items SET quantity = ?, target_quantity = 5, counted_at = ? WHERE id = 'itm-coffee'",
+  )
+    .bind(quantity, countedAt)
+    .run();
+
+  return countedAt;
+}
+
+function lateScan(eventId: string, scan: LateScan): Promise<Response> {
+  return postJson("/api/device/scans", deviceToken, { eventId, tagUid: "A1B2C3D4", ...scan });
+}
+
+async function latestActivity() {
+  const response = await SELF.fetch("https://example.test/api/snapshot", {
+    headers: authorization(dashboardSession),
+  });
+
+  return pantrySnapshotSchema.parse(await response.json()).recentActivity[0];
+}
+
+async function querySnapshot(args: Partial<SnapshotQuery>, id: number) {
+  const response = await mcpRequest(
+    "tools/call",
+    { name: "pantry_snapshot", arguments: args },
+    id,
+    mcpReadToken,
+  );
+
+  return z
+    .object({
+      result: z.object({
+        structuredContent: z.looseObject({
+          matchedCount: z.number(),
+          nextOffset: z.number().optional(),
+          items: z.array(z.looseObject({ id: z.string() })),
+        }),
+      }),
+    })
+    .parse(await mcpJson(response)).result.structuredContent;
+}
+
+const itemIds = (view: Awaited<ReturnType<typeof querySnapshot>>) =>
+  view.items.map((item) => item.id);
 
 // Hold one repository command immediately before its D1 transaction, while other
 // commands continue against the same real test database.
@@ -969,6 +1023,7 @@ describe("Pantry Pulse Worker", () => {
       catalogProvider: null,
       providerItemId: null,
       countedAt: null,
+      countDoubtedAt: null,
       countStatus: "needs_check",
       lastChange: null,
     });
@@ -1098,6 +1153,161 @@ describe("Pantry Pulse Worker", () => {
       countStatus: "counted",
       lastChange: null,
     });
+  });
+
+  describe("scans that sync after a count", () => {
+    // Someone counted 3 on the shelf two hours ago.
+    it.each([
+      ["a consume made before the count", "consume", { ageMs: 3 * hour }, 3, "counted"],
+      ["a restock made before the count", "restock", { ageMs: 3 * hour }, 3, "counted"],
+      ["a consume made after the count", "consume", { ageMs: hour }, 2, "counted"],
+      ["a restock made after the count", "restock", { ageMs: hour }, 4, "counted"],
+      [
+        "an undated consume from before a reboot that predates the count",
+        "consume",
+        { ageMs: 3 * hour, ageIsMinimum: true },
+        3,
+        "counted",
+      ],
+      [
+        "an undated consume that may be on either side of the count",
+        "consume",
+        { ageMs: hour, ageIsMinimum: true },
+        2,
+        "needs_check",
+      ],
+      ["a consume from a station that sends no age", "consume", {}, 2, "counted"],
+      ["an age beyond any clock", "consume", { ageMs: 1e300 }, 3, "counted"],
+    ] as const)("settles %s once", async (_name, mode, age, quantity, status) => {
+      await countedHoursAgo(2, 3);
+
+      const first = await lateScan("evt-late-scan-01", { mode, ...age });
+      expect(first.status).toBe(201);
+      expect(await first.json()).toMatchObject({ idempotentReplay: false, item: { quantity } });
+
+      const retry = await lateScan("evt-late-scan-01", { mode, ...age });
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toMatchObject({ idempotentReplay: true, item: { quantity } });
+
+      expect(await snapshotQueueLine("itm-coffee")).toMatchObject({
+        quantity,
+        countStatus: status,
+      });
+    });
+
+    it("shows an already counted scan at its real time without blaming it for low stock", async () => {
+      await countedHoursAgo(2, 3);
+      expect((await lateScan("evt-late-shown", { mode: "consume", ageMs: 3 * hour })).status).toBe(
+        201,
+      );
+
+      const activity = await latestActivity();
+      expect(activity).toMatchObject({ eventId: "evt-late-shown", alreadyCounted: true });
+      expect(Date.now() - Date.parse(activity?.occurredAt ?? "")).toBeGreaterThanOrEqual(3 * hour);
+      expect((await snapshotQueueLine("itm-coffee"))?.lastChange).toBeNull();
+    });
+
+    it("keeps an undated consume that stock cannot cover and asks for a check", async () => {
+      await countedHoursAgo(2, 0);
+
+      const scan = await lateScan("evt-late-empty", {
+        mode: "consume",
+        ageMs: hour,
+        ageIsMinimum: true,
+      });
+
+      expect(scan.status).toBe(201);
+      expect(await scan.json()).toMatchObject({ item: { quantity: 0 } });
+      expect((await snapshotQueueLine("itm-coffee"))?.countStatus).toBe("needs_check");
+      expect(await latestActivity()).toMatchObject({ alreadyCounted: true });
+    });
+
+    it("still separates later scans from the count, and a new count clears the doubt", async () => {
+      const countedAt = await countedHoursAgo(2, 3);
+      const undated: LateScan = { mode: "consume", ageMs: hour, ageIsMinimum: true };
+      expect((await lateScan("evt-late-doubt", undated)).status).toBe(201);
+      expect((await lateScan("evt-late-older", { mode: "consume", ageMs: 3 * hour })).status).toBe(
+        201,
+      );
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 2, countedAt });
+
+      const recount = await postJson("/api/items/itm-coffee/link", dashboardSession, {
+        onHand: 2,
+        expectedQuantity: 2,
+      });
+
+      expect(recount.status).toBe(200);
+      expect(await snapshotQueueLine("itm-coffee")).toMatchObject({
+        countDoubtedAt: null,
+        countStatus: "counted",
+      });
+    });
+
+    it("respects a count that commits while the scan is being recorded", async () => {
+      await countedHoursAgo(2, 3);
+      let batches = 0;
+
+      // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
+      const countFirst: D1Database = {
+        prepare: env.DB.prepare.bind(env.DB),
+        exec: env.DB.exec.bind(env.DB),
+        withSession: env.DB.withSession.bind(env.DB),
+        dump: env.DB.dump.bind(env.DB),
+        async batch<T>(statements: D1PreparedStatement[]) {
+          batches += 1;
+
+          // The scan has read the item; the count lands before its write.
+          if (batches === 2) {
+            await linkItem(env.DB, "itm-coffee", { quantity: 2, expectedQuantity: 3 });
+          }
+
+          return env.DB.batch<T>(statements);
+        },
+      };
+
+      await applyAdjustment(countFirst, {
+        eventId: "evt-late-race",
+        itemId: "itm-coffee",
+        delta: -1,
+        source: "device",
+        reason: "RFID consume",
+        age: { ms: hour, isMinimum: false },
+      });
+
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 2 });
+    });
+  });
+
+  it("finds pantry items through MCP by name and status, one page at a time", async () => {
+    await env.DB.prepare(
+      `INSERT INTO items (id, name, unit, quantity, target_quantity, counted_at)
+       VALUES ('itm-brown-rice', 'Brown rice', 'bag', 3, 1, ?), ('itm-rice', 'Jasmine rice', 'bag', 0, 1, ?)`,
+    )
+      .bind(daysAgo(1), daysAgo(20))
+      .run();
+
+    expect(itemIds(await querySnapshot({ search: "RICE jas" }, 60))).toEqual(["itm-rice"]);
+    expect(itemIds(await querySnapshot({ status: "low" }, 61))).toEqual(["itm-coffee", "itm-rice"]);
+    expect(itemIds(await querySnapshot({ search: "rice", status: "needs_check" }, 62))).toEqual([
+      "itm-rice",
+    ]);
+
+    const first = await querySnapshot({ limit: 3 }, 63);
+    expect(first).toMatchObject({
+      matchedCount: 4,
+      nextOffset: 3,
+      summary: { itemCount: 4, lowStockCount: 2, unitsNeeded: 2, needsCheckCount: 3 },
+    });
+    expect(first).not.toHaveProperty("recentActivity");
+
+    const rest = await querySnapshot({ limit: 3, offset: first.nextOffset }, 64);
+    expect(rest).not.toHaveProperty("nextOffset");
+    expect([...itemIds(first), ...itemIds(rest)]).toEqual([
+      "itm-coffee",
+      "itm-rice",
+      "itm-brown-rice",
+      "itm-oats",
+    ]);
   });
 
   it("exports queue reasons through MCP in both formats", async () => {

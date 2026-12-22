@@ -7,6 +7,7 @@
 #include <SPI.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <esp_timer.h>
 
 #if __has_include("../config.h")
 #include "../config.h"
@@ -41,6 +42,9 @@ bool endpointConfigured = false;
 unsigned long nextOutboxAttemptAt = 0;
 unsigned long outboxRetryMs = kOutboxRetryMinMs;
 uint32_t nextSequence = 1;
+
+// 64-bit, so unlike millis() it does not wrap after 49 days.
+uint64_t uptimeMs() { return static_cast<uint64_t>(esp_timer_get_time()) / 1000ULL; }
 
 String outboxSlotKey(size_t slot) {
   char key[5];
@@ -192,7 +196,17 @@ String newEventId(const String& tag, ScanMode selectedMode) {
   return String(buffer);
 }
 
-SendResult sendScan(const String& tag, const String& eventId, ScanMode selectedMode) {
+// How long ago a queued scan happened, so the Worker can tell whether a later
+// count already includes it. scannedAtMs exists only in RAM: a scan reloaded
+// after a reboot happened before this boot, so uptime is the least it can be.
+void addScanAge(JsonDocument& payload, JsonObjectConst event) {
+  const bool scannedThisBoot = event["scannedAtMs"].is<uint64_t>();
+  const uint64_t scannedAtMs = event["scannedAtMs"] | static_cast<uint64_t>(0);
+  payload["ageMs"] = uptimeMs() - scannedAtMs;
+  payload["ageIsMinimum"] = !scannedThisBoot;
+}
+
+SendResult sendScan(JsonObjectConst event, const String& tag, const String& eventId, ScanMode selectedMode) {
   if (!endpointConfigured) return SendResult::Retry;
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("Scan held: Wi-Fi is offline");
@@ -218,6 +232,7 @@ SendResult sendScan(const String& tag, const String& eventId, ScanMode selectedM
   payload["tagUid"] = tag;
   payload["mode"] = modeName(selectedMode);
   payload["amount"] = 1;
+  addScanAge(payload, event);
 
   String requestBody;
   serializeJson(payload, requestBody);
@@ -398,6 +413,7 @@ bool enqueueScan(const String& tag, const String& eventId, ScanMode selectedMode
 
   StoredEvent stored = {tag, eventId, modeName(selectedMode), slot, nextSequence};
   appendStoredEvent(events, stored);
+  events[events.size() - 1]["scannedAtMs"] = uptimeMs();
   if (nextSequence == UINT32_MAX) {
     nextSequence = 1;
   } else {
@@ -428,7 +444,7 @@ void processOutbox() {
     return;
   }
 
-  const SendResult result = sendScan(tag, eventId, selectedMode);
+  const SendResult result = sendScan(event, tag, eventId, selectedMode);
   if (result == SendResult::Accepted || result == SendResult::Drop) {
     const size_t slot = event["slot"] | kMaxOutboxEvents;
     if (slot >= kMaxOutboxEvents) {

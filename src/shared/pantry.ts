@@ -18,6 +18,8 @@ export const itemSchema = z.object({
   providerItemId: z.string().nullable(),
   /** Last time someone stated the absolute on-hand count; relative scans never set it. */
   countedAt: z.string().nullable(),
+  /** Set when a late scan of unknown age may already be part of that count. */
+  countDoubtedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -42,6 +44,7 @@ export const pantrySnapshotSchema = z.object({
       catalogProvider: z.string().nullable(),
       providerItemId: z.string().nullable(),
       countedAt: z.string().nullable(),
+      countDoubtedAt: z.string().nullable(),
       countStatus: countStatusSchema,
       /** Most recent applied journal entry, or null once history aged out of retention. */
       lastChange: z
@@ -64,7 +67,12 @@ export const pantrySnapshotSchema = z.object({
       source: inventorySourceSchema,
       reason: z.string(),
       deviceId: z.string().nullable(),
+      /** When the change reached the Worker. */
       createdAt: z.string(),
+      /** When a station scan happened, if the station knew. */
+      occurredAt: z.string().nullable(),
+      /** A later count already included this change, so it did not move stock. */
+      alreadyCounted: z.boolean(),
     }),
   ),
 });
@@ -83,11 +91,14 @@ export type InventoryActivity = PantrySnapshot["recentActivity"][number];
 
 export type InventorySource = InventoryActivity["source"];
 
-/** A count is confirmed only when someone stated it within the check window. */
-export function countStatus(countedAt: string | null, now: Date): CountStatus {
+/** A count is confirmed only when someone stated it within the check window and nothing cast doubt on it. */
+export function countStatus(
+  { countedAt, countDoubtedAt }: Pick<PantryItem, "countedAt" | "countDoubtedAt">,
+  now: Date,
+): CountStatus {
   const counted = countedAt === null ? Number.NaN : Date.parse(countedAt);
 
-  if (Number.isNaN(counted)) {
+  if (Number.isNaN(counted) || countDoubtedAt !== null) {
     return "needs_check";
   }
 
