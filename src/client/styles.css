@@ -346,8 +346,21 @@ label {
   color: var(--spinach);
 }
 
-.link-button {
+.inventory-actions {
+  display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  max-width: 290px;
+}
+
+.inventory-actions button {
+  flex: 1;
+}
+
+.inventory-actions .check-button {
+  flex-basis: 100%;
 }
 
 .ledger-section {
@@ -1013,6 +1026,214 @@ label {
   border-top: 1px solid var(--rule);
 }
 
+.check-layer {
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--ivory);
+  color: var(--charcoal);
+}
+
+.check-layer[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.check-header {
+  display: grid;
+  grid-template-columns: 46px 1fr 46px;
+  align-items: center;
+  padding: 14px 18px;
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.check-header .icon-button {
+  width: 46px;
+  height: 46px;
+}
+
+/* One jar per item: it fills once the Worker has saved that count. */
+.check-jars {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 9px 7px;
+  max-height: 104px;
+  overflow: hidden;
+  padding: 7px 24px 0;
+}
+
+.jar {
+  position: relative;
+  width: 18px;
+  height: 22px;
+  border: 1.5px solid var(--rule-dark);
+  border-radius: 3px 3px 5px 5px;
+  background: linear-gradient(var(--spinach), var(--spinach)) bottom / 100% 0 no-repeat;
+  transition:
+    background-size 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2),
+    border-color 180ms ease;
+}
+
+.jar::before {
+  position: absolute;
+  top: -5px;
+  right: 1px;
+  left: 1px;
+  height: 3px;
+  background: var(--rule-dark);
+  content: "";
+}
+
+.jar.is-current {
+  border-color: var(--charcoal);
+}
+
+.jar.is-current::before {
+  background: var(--charcoal);
+}
+
+.jar.is-saving {
+  background-size: 100% 35%;
+}
+
+.jar.is-saved,
+.jar.is-corrected {
+  border-color: var(--spinach);
+  background-size: 100% 100%;
+}
+
+.jar.is-saved::before {
+  background: var(--spinach);
+}
+
+.jar.is-corrected {
+  border-color: var(--focus);
+  background-image: linear-gradient(var(--focus), var(--focus));
+}
+
+.jar.is-corrected::before {
+  background: var(--focus);
+}
+
+.jar.is-skipped {
+  border-style: dashed;
+}
+
+.check-card {
+  display: flex;
+  width: min(100%, 440px);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+  overflow-y: auto;
+  padding: 24px 24px max(28px, env(safe-area-inset-bottom));
+  text-align: center;
+  animation: check-in 240ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@keyframes check-in {
+  from {
+    opacity: 0;
+    transform: translateX(26px);
+  }
+}
+
+.check-icon {
+  color: var(--spinach);
+}
+
+.check-icon svg {
+  width: 40px;
+  height: 40px;
+}
+
+.check-card h2 {
+  margin-top: 14px;
+  font-size: clamp(2rem, 8.5vw, 2.75rem);
+  letter-spacing: -0.045em;
+  line-height: 1.04;
+  overflow-wrap: anywhere;
+}
+
+.check-done h2:focus {
+  outline: none;
+}
+
+.check-context {
+  margin-top: 11px;
+  color: var(--ink-soft);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.check-count {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 64px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 12px;
+  margin: 34px 0 38px;
+}
+
+.check-count .quantity-button {
+  width: 64px;
+  height: 64px;
+}
+
+.check-count input {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline-offset: 0;
+  background: transparent;
+  font-size: 88px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  letter-spacing: -0.05em;
+  line-height: 1;
+  text-align: center;
+}
+
+.check-count label span {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink-soft);
+  font-size: 15px;
+  font-weight: 450;
+}
+
+.check-confirm {
+  width: 100%;
+  min-height: 62px;
+  font-size: 18px;
+}
+
+.check-done .check-confirm {
+  margin-top: 34px;
+}
+
+.check-skip {
+  min-height: 46px;
+  margin-top: 10px;
+  padding: 0 16px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.check-skip:hover {
+  color: var(--spinach);
+}
+
 @media (max-width: 1100px) and (width > 1024px) {
   .dashboard-header,
   .access-header {
@@ -1117,8 +1338,14 @@ label {
     font-size: 13px;
   }
 
-  .link-button {
+  .inventory-actions {
     width: 100%;
+    max-width: none;
+  }
+
+  .check-count .quantity-button {
+    width: 64px;
+    height: 64px;
   }
 
   .ledger-column-labels {

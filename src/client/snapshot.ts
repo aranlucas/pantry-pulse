@@ -34,6 +34,11 @@ const inventoryFields = z.object({
   updatedAt: text,
 });
 
+/** One item in a write response. Unlike a snapshot, it must say which item and how many. */
+export const savedItemSchema = z.object({
+  item: inventoryFields.extend({ id: z.string(), quantity: z.number() }),
+});
+
 const inventorySchema = inventoryFields.catch(() => inventoryFields.parse({}));
 
 const sourceSchema = inventorySourceSchema.catch("admin");

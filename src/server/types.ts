@@ -7,7 +7,7 @@ export type {
   ShoppingNeedChange,
 } from "../shared/pantry";
 
-export { countStatus } from "../shared/pantry";
+export { countStatus } from "../shared/count-status";
 
 export type McpAccess = "read" | "write";
 

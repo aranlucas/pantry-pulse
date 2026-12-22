@@ -1,14 +1,16 @@
-import type { LinkItemInput, PantrySnapshot } from "./types";
-import { snapshotSchema } from "./snapshot";
+import type { InventoryItem, LinkItemInput, PantrySnapshot } from "./types";
+import { savedItemSchema, snapshotSchema } from "./snapshot";
 import { z } from "zod";
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code: string | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -17,8 +19,8 @@ const errorEnvelope = z
   .catch({ message: undefined, error: undefined });
 
 const nestedErrorSchema = z
-  .object({ message: z.unknown().optional() })
-  .catch({ message: undefined });
+  .object({ message: z.unknown().optional(), code: z.string().nullable().catch(null) })
+  .catch({ message: undefined, code: null });
 
 const parsedJson = z.string().transform((text) => {
   try {
@@ -69,7 +71,7 @@ async function requestJson<T>(
         .catch(fallback)
         .parse(body.message ?? nestedError.message ?? body.error);
 
-      throw new ApiError(message, response.status);
+      throw new ApiError(message, response.status, nestedError.code);
     }
 
     return schema.parse(parsedJson.parse(await response.text()));
@@ -203,14 +205,72 @@ export async function linkItem(itemId: string, input: LinkItemInput): Promise<vo
 }
 
 /**
- * Record that the displayed on-hand count is correct without changing stock.
+ * Record the on-hand count someone stated while the dashboard showed `expected`.
  * Sends only the compare-and-set count, so it can never touch tag or catalog links.
+ * Returns the item as saved.
  */
-export async function confirmCount(itemId: string, quantity: number): Promise<void> {
-  await requestJson(`/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
-    method: "POST",
-    body: JSON.stringify({ onHand: quantity, expectedQuantity: quantity }),
-  });
+export async function recordCount(
+  itemId: string,
+  quantity: number,
+  expected = quantity,
+): Promise<InventoryItem> {
+  const { item } = await requestJson(
+    `/api/items/${encodeURIComponent(itemId)}/link`,
+    savedItemSchema,
+    {
+      method: "POST",
+      body: JSON.stringify({ onHand: quantity, expectedQuantity: expected }),
+    },
+  );
+
+  return item;
+}
+
+export type NewItem = Pick<
+  PantrySnapshot["items"][number],
+  "id" | "name" | "unit" | "quantity" | "targetQuantity"
+>;
+
+/**
+ * Add an item under a caller-chosen random ID, so repeating the request adds it once.
+ * When an earlier attempt may have gone through, the pantry says what it added.
+ */
+export async function createItem(item: NewItem): Promise<void> {
+  try {
+    await requestJson("/api/items", ignoredResponse, {
+      method: "POST",
+      body: JSON.stringify(item),
+    });
+  } catch (cause) {
+    const conflict = cause instanceof ApiError && cause.status === 409;
+
+    if (!conflict && !isUncertainWrite(cause)) {
+      throw cause;
+    }
+
+    const added = await fetchSnapshot().then(
+      ({ items }) => items.find(({ id }) => id === item.id),
+      () => null,
+    );
+
+    if (!added) {
+      throw cause;
+    }
+
+    // The form may have been edited since the attempt that went through.
+    if (
+      added.name !== item.name ||
+      added.unit !== item.unit ||
+      added.quantity !== item.quantity ||
+      added.targetQuantity !== item.targetQuantity
+    ) {
+      throw new ApiError(
+        `An earlier try already added ${added.name}. Close this form to see it.`,
+        409,
+        "item_exists",
+      );
+    }
+  }
 }
 
 export function isAuthError(cause: unknown): boolean {

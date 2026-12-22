@@ -12,6 +12,7 @@ structure without turning every section into a floating card.
 - The access screen explains where the token lives and does not persist it
   beyond the browser session.
 - Every icon-only control has an accessible name and visible focus treatment.
+- The pantry check shows one item at a time, with controls sized for one hand at a shelf.
 - Motion is subtle, functional, and disabled by reduced-motion preferences.
 
 ## Generated exploration

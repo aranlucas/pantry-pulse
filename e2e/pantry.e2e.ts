@@ -1,5 +1,6 @@
 import { beforeEach, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { pantrySnapshotSchema } from "../src/shared/pantry.ts";
 
 beforeEach(async ({ app, screen, browser }) => {
   await app.open("/");
@@ -201,4 +202,98 @@ test("shows stock changed elsewhere when the tab becomes visible again", async (
 
   expect(status).toBe(200);
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("3");
+});
+
+test("checks counts on the shelf, survives a change in between, and adds what is missing", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in").tap();
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
+
+  const status = await browser.evaluate(async () => {
+    const response = await fetch("/api/items/itm-oats/link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ onHand: 2 }),
+    });
+
+    return response.status;
+  });
+
+  expect(status).toBe(200);
+
+  // Age exactly two counts for this visit; every later snapshot is the real one.
+  let aged = false;
+  await browser.route("**/api/snapshot", async (route) => {
+    if (aged) {
+      await route.continue();
+
+      return;
+    }
+
+    aged = true;
+    const response = await route.fetch();
+    const snapshot = pantrySnapshotSchema.parse(await response.json());
+    await route.fulfill({
+      status: 200,
+      json: {
+        ...snapshot,
+        items: snapshot.items.map((item) => ({
+          ...item,
+          countedAt: ["itm-coffee", "itm-oats"].includes(item.id) ? null : snapshot.generatedAt,
+        })),
+      },
+    });
+  });
+  await app.open("/");
+  await screen.getByRole("button", "Check 2 counts").tap();
+
+  // Stock changes after the coffee card appeared, as a station scan would change it.
+  await expect(screen.getByRole("heading", "Coffee beans")).toBeVisible();
+  await expect(browser.locator(".check-confirm")).toBeFocused();
+
+  const scanned = await browser.evaluate(async () => {
+    const response = await fetch("/api/items/itm-coffee/adjust", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ eventId: `web-${crypto.randomUUID()}`, delta: 1 }),
+    });
+
+    return response.status;
+  });
+
+  expect(scanned).toBe(200);
+  await screen.getByRole("button", "Count is right 1 bag").tap();
+
+  await expect(screen.getByRole("heading", "Rolled oats")).toBeVisible();
+  await screen.getByRole("button", "One fewer canister").tap();
+  await screen.getByRole("button", "Save 1 canister").tap();
+
+  await expect(screen.getByRole("heading", "Coffee beans")).toBeVisible();
+  await expect(browser.locator(".check-context")).toHaveText("Changed while you were counting");
+  await expect(screen.getByLabel("Coffee beans on hand")).toHaveValue("2");
+  await screen.getByRole("button", "Count is right 2 bag").tap();
+
+  await expect(screen.getByRole("heading", "2 items checked")).toBeVisible();
+  await expect(browser.locator(".check-done h2")).toBeFocused();
+  await expect(browser.locator(".check-context")).toContainText("1 count corrected.");
+  await screen.getByRole("button", "Found something that isn't listed? Add it").tap();
+
+  // The Worker adds the item, but its response never arrives.
+  await browser.route("**/api/items", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+
+  const name = `Flour ${Date.now()}`;
+  await screen.getByLabel("Item name").fill(name);
+  await screen.getByLabel("Target").fill("2");
+  await screen.getByRole("button", "Add item").last().tap();
+  await expect(browser.locator(".inventory-list")).toContainText(name);
+  await expect(browser.locator("#item-controls-itm-oats output")).toHaveText("1");
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("2");
+  await expect(browser.locator(".shopping-pane")).toContainText("Rolled oats");
 });
