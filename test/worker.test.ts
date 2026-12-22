@@ -1207,8 +1207,14 @@ describe("Pantry Pulse Worker", () => {
       expect((await snapshotQueueLine("itm-coffee"))?.lastChange).toBeNull();
     });
 
-    it("keeps an undated consume that stock cannot cover and asks for a check", async () => {
+    it.each([
+      ["counted", "counted_at"],
+      ["never counted", "NULL"],
+    ])("keeps an undated consume that %s stock cannot cover", async (_name, countedAt) => {
       await countedHoursAgo(2, 0);
+      await env.DB.prepare(
+        `UPDATE items SET counted_at = ${countedAt} WHERE id = 'itm-coffee'`,
+      ).run();
 
       const scan = await lateScan("evt-late-empty", {
         mode: "consume",

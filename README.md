@@ -23,6 +23,8 @@ Any non-null `onHand`, including one equal to the current count, also records `c
 
 An offline station uploads its scans later, each with its age. A scan made before the item's last count is journaled but does not change stock, because that count already included it; activity shows it as **Already in your count**. After a reboot the station knows only the least age a queued scan can have. If that cannot place the scan before the count, the Worker applies it and sets `countDoubtedAt`, so the item needs a check until someone counts it again. Stations on older firmware send no age, and their scans apply on arrival as before. Deploy the Worker before reflashing the station.
 
+Two limits remain when a tag is unlinked or moved while scans are still queued. A scan the Worker has not seen applies to whichever item holds the tag when it arrives. A scan it already applied, whose response was lost, gets a 404 or 409 on retry: stock is right, but the station reports a failure.
+
 ## Shopping queue
 
 Each queue line in `/api/snapshot` and MCP `shopping_queue_export` explains why the item is on the list:

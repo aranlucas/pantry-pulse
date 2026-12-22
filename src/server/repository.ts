@@ -196,7 +196,8 @@ async function commitAdjustment(db: D1Database, input: AdjustmentInput): Promise
   try {
     results = await db.batch([
       // A count made after the scan already includes it, so that scan must not move
-      // stock again. An undated consume that stock cannot cover was counted too.
+      // stock again. An undated consume that stock cannot cover was counted too; stock
+      // nobody has counted dates from when the item was added, as in migration 0003.
       db
         .prepare(
           `INSERT OR IGNORE INTO inventory_events
@@ -204,7 +205,7 @@ async function commitAdjustment(db: D1Database, input: AdjustmentInput): Promise
            SELECT ?1, id, ?2, ?3, ?4, ?5, ?6,
                   CASE
                     WHEN counted_at > ?7 THEN counted_at
-                    WHEN ?8 = 1 AND quantity + ?2 < 0 THEN counted_at
+                    WHEN ?8 = 1 AND quantity + ?2 < 0 THEN COALESCE(counted_at, created_at)
                   END
            FROM items
            WHERE id = ?9 AND NOT EXISTS (SELECT 1 FROM event_tombstones WHERE id = ?1)`,
