@@ -46,6 +46,8 @@ Each finding was re-read in the cited code before being listed here.
 | 11  | First MCP call in the worker suite has hit the 5 s Vitest timeout under local load (passed on rerun)                                                  | dx/tests  | Low      | S      | LOW  | `test/worker.test.ts:647`, observed 2026-11-11 baseline                                   |
 | 12  | `README.md` pairs `db:seed:remote` with the production migration, inviting sample items into a real pantry                                            | docs      | Low      | S      | LOW  | `README.md:47-51`, `package.json:13`                                                      |
 
+Findings 9 and 10 shipped on 2026-12-22: a new scan takes 2 D1 round trips and the prune uses `idx_events_created`. Finding 12 is fixed in the README.
+
 ## Direction suggestions (options for the maintainer, not ranked against bugs)
 
 - **Explain the queue (shipped here as plan 001).** This is the roadmap's "Next shippable slice". Trade-off: adds a nullable column and a third statement to the snapshot batch. The 14-day "needs a check" window is a product guess to be tuned by the pilot.

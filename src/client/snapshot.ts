@@ -29,6 +29,7 @@ const inventoryFields = z.object({
   catalogProvider: nullableText,
   providerItemId: nullableText,
   countedAt: nullableText,
+  countDoubtedAt: nullableText,
   createdAt: text,
   updatedAt: text,
 });
@@ -58,6 +59,7 @@ const shoppingFields = z.object({
   catalogProvider: nullableText,
   providerItemId: nullableText,
   countedAt: nullableText,
+  countDoubtedAt: nullableText,
   // An unknown status must never claim the count was confirmed.
   countStatus: countStatusSchema.catch("needs_check"),
   lastChange: lastChangeSchema,
@@ -75,6 +77,8 @@ const activityFields = z.object({
   reason: text,
   deviceId: nullableText,
   createdAt: z.string().catch(() => new Date().toISOString()),
+  occurredAt: nullableText,
+  alreadyCounted: z.boolean().catch(false),
 });
 
 const activitySchema = activityFields.catch(() => activityFields.parse({}));

@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import {
   confirmCount,
@@ -82,6 +82,20 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
       setRefreshing(false);
     }
   }
+
+  // Station scans arrive while the dashboard sits in a background tab or a locked phone.
+  const refreshWhenVisible = useEffectEvent(async () => {
+    if (document.visibilityState === "visible" && !pendingItemId && !refreshing) {
+      await reload();
+    }
+  });
+
+  useEffect(() => {
+    const onVisible = () => void refreshWhenVisible();
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
 
   async function updateCount(
     itemId: string,

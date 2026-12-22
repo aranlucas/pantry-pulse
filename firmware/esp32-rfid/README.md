@@ -42,6 +42,12 @@ reboots, reusing each event ID on retries. Network failures, HTTP 429, and serve
 errors retry with backoff. Other HTTP failures are dropped so later scans can
 proceed; for an unlinked tag, link it in the dashboard and scan again.
 
+Each scan is sent with its age, so the Worker can tell whether a count made on the
+dashboard in the meantime already includes it. Ages come from the station's uptime
+and need no clock. After a reboot the station only knows that older scans happened
+before it started; if that is not enough to order a scan against the last count, the
+Worker applies the scan and marks the item as needing a check.
+
 HTTP 401 and 403 mean the Worker (or an edge policy) rejected the station's
 credentials, not the scan. The station keeps the whole queue, flashes five short
 pulses, and retries once a minute. After rotating `DEVICE_TOKEN`, reflash with the

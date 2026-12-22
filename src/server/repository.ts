@@ -18,6 +18,7 @@ const itemColumns = `
   catalog_provider AS catalogProvider,
   provider_item_id AS providerItemId,
   counted_at AS countedAt,
+  count_doubted_at AS countDoubtedAt,
   created_at AS createdAt,
   updated_at AS updatedAt
 `;
@@ -31,7 +32,12 @@ interface EventRow {
   source: InventorySource;
   reason: string;
   deviceId: string | null;
-  appliedAt: string | null;
+}
+
+/** How long ago a scan happened. `isMinimum`: the station only knows it was at least this long. */
+export interface ScanAge {
+  ms: number;
+  isMinimum: boolean;
 }
 
 export interface AdjustmentInput {
@@ -41,7 +47,10 @@ export interface AdjustmentInput {
   source: InventorySource;
   reason: string;
   deviceId?: string | null;
+  age?: ScanAge;
 }
+
+type ScanInput = Omit<AdjustmentInput, "itemId"> & { rfidUid: string };
 
 export interface AdjustmentResult {
   item: PantryItem;
@@ -72,6 +81,8 @@ type RetentionReport = { removed: number; tombstoneCount: number };
 
 type CountRow = { count: number };
 
+type ActivityRow = Omit<InventoryActivity, "alreadyCounted"> & { alreadyCounted: number };
+
 type LatestChangeRow = ShoppingNeedChange & { itemId: string };
 
 function changes(result: D1Result): number {
@@ -88,46 +99,37 @@ function batchResult<T>(results: D1Result<T>[], index: number): D1Result<T> {
   return result;
 }
 
-async function getEvent(db: D1Database, eventId: string): Promise<EventRow | null> {
-  const active = await db
-    .prepare(
-      `SELECT
-        id,
-        item_id AS itemId,
-        delta,
-        source,
-        reason,
-        device_id AS deviceId,
-        applied_at AS appliedAt
-      FROM inventory_events
-      WHERE id = ?`,
-    )
-    .bind(eventId)
-    .first<EventRow>();
-
-  if (active) {
-    return active;
-  }
+/** Finds an event in the journal or, once its details aged out, among the tombstones. */
+function eventStatement(db: D1Database, eventId: string): D1PreparedStatement {
+  const columns = "id, item_id AS itemId, delta, source, reason, device_id AS deviceId";
 
   return db
     .prepare(
-      `SELECT
-        id,
-        item_id AS itemId,
-        delta,
-        source,
-        reason,
-        device_id AS deviceId,
-        'archived' AS appliedAt
-      FROM event_tombstones
-      WHERE id = ?`,
+      `SELECT ${columns} FROM inventory_events WHERE id = ?1
+       UNION ALL
+       SELECT ${columns} FROM event_tombstones WHERE id = ?1
+       LIMIT 1`,
     )
-    .bind(eventId)
-    .first<EventRow>();
+    .bind(eventId);
 }
 
-export async function hasInventoryEvent(db: D1Database, eventId: string): Promise<boolean> {
-  return (await getEvent(db, eventId)) !== null;
+function itemStatement(
+  db: D1Database,
+  column: "id" | "rfid_uid",
+  value: string,
+): D1PreparedStatement {
+  return db.prepare(`SELECT ${itemColumns} FROM items WHERE ${column} = ?`).bind(value);
+}
+
+type Lookup = { item: PantryItem | undefined; event: EventRow | undefined };
+
+function lookupFrom(results: D1Result[], itemIndex: number, eventIndex: number): Lookup {
+  // SAFETY: Callers pass the positions of itemStatement and eventStatement, whose
+  // projections are exactly PantryItem and EventRow.
+  return {
+    item: batchResult(results, itemIndex).results[0] as PantryItem | undefined,
+    event: batchResult(results, eventIndex).results[0] as EventRow | undefined,
+  };
 }
 
 function assertMatchingEvent(existing: EventRow, input: AdjustmentInput): void {
@@ -147,17 +149,7 @@ function assertMatchingEvent(existing: EventRow, input: AdjustmentInput): void {
 }
 
 export function getItem(db: D1Database, itemId: string): Promise<PantryItem | null> {
-  return db
-    .prepare(`SELECT ${itemColumns} FROM items WHERE id = ?`)
-    .bind(itemId)
-    .first<PantryItem>();
-}
-
-export function getItemByTag(db: D1Database, rfidUid: string): Promise<PantryItem | null> {
-  return db
-    .prepare(`SELECT ${itemColumns} FROM items WHERE rfid_uid = ?`)
-    .bind(rfidUid)
-    .first<PantryItem>();
+  return itemStatement(db, "id", itemId).first<PantryItem>();
 }
 
 export async function createItem(db: D1Database, input: CreateItemInput): Promise<PantryItem> {
@@ -193,73 +185,61 @@ export async function createItem(db: D1Database, input: CreateItemInput): Promis
   return created;
 }
 
-export async function applyAdjustment(
-  db: D1Database,
-  input: AdjustmentInput,
-): Promise<AdjustmentResult> {
-  const existing = await getEvent(db, input.eventId);
-
-  if (existing) {
-    assertMatchingEvent(existing, input);
-    const item = await getItem(db, input.itemId);
-
-    if (!item) {
-      throw new PantryError("Inventory item not found", 404, "item_not_found");
-    }
-
-    return { item, eventId: input.eventId, idempotentReplay: true };
-  }
-
-  const item = await getItem(db, input.itemId);
-
-  if (!item) {
-    throw new PantryError("Inventory item not found", 404, "item_not_found");
-  }
-
-  if (item.quantity + input.delta < 0) {
-    // Another request may have committed this same consume after our first
-    // event lookup but before the item read. A replay is still a success.
-    const concurrent = await getEvent(db, input.eventId);
-
-    if (concurrent) {
-      assertMatchingEvent(concurrent, input);
-
-      return { item, eventId: input.eventId, idempotentReplay: true };
-    }
-
-    throw new PantryError("Inventory cannot be adjusted below zero", 409, "negative_inventory");
-  }
+async function commitAdjustment(db: D1Database, input: AdjustmentInput): Promise<AdjustmentResult> {
+  const { age } = input;
+  // The latest moment the change can have happened. Without an age it happened just now.
+  const latest = age ? new Date(Math.max(0, Date.now() - age.ms)).toISOString() : null;
+  const undated = age?.isMinimum ? 1 : 0;
 
   let results: D1Result[];
 
   try {
     results = await db.batch([
+      // A count made after the scan already includes it, so that scan must not move
+      // stock again. An undated consume that stock cannot cover was counted too; stock
+      // nobody has counted dates from when the item was added, as in migration 0003.
       db
         .prepare(
           `INSERT OR IGNORE INTO inventory_events
-            (id, item_id, delta, source, reason, device_id)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+            (id, item_id, delta, source, reason, device_id, occurred_at, absorbed_by_count_at)
+           SELECT ?1, id, ?2, ?3, ?4, ?5, ?6,
+                  CASE
+                    WHEN counted_at > ?7 THEN counted_at
+                    WHEN ?8 = 1 AND quantity + ?2 < 0 THEN COALESCE(counted_at, created_at)
+                  END
+           FROM items
+           WHERE id = ?9 AND NOT EXISTS (SELECT 1 FROM event_tombstones WHERE id = ?1)`,
         )
         .bind(
           input.eventId,
-          input.itemId,
           input.delta,
           input.source,
           input.reason,
           input.deviceId ?? null,
+          undated ? null : latest,
+          latest,
+          undated,
+          input.itemId,
         ),
+      // An undated scan may or may not predate the last count: ask for a fresh one.
       db
         .prepare(
           `UPDATE items
-           SET quantity = quantity + ?,
+           SET quantity = quantity + (
+                 SELECT CASE WHEN absorbed_by_count_at IS NULL THEN delta ELSE 0 END
+                 FROM inventory_events WHERE id = ?1
+               ),
+               count_doubted_at = CASE
+                 WHEN ?2 = 1 AND counted_at <= ?3 THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 ELSE count_doubted_at
+               END,
                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ?
+           WHERE id = ?4
              AND EXISTS (
-               SELECT 1 FROM inventory_events
-               WHERE id = ? AND applied_at IS NULL
+               SELECT 1 FROM inventory_events WHERE id = ?1 AND applied_at IS NULL
              )`,
         )
-        .bind(input.delta, input.itemId, input.eventId),
+        .bind(input.eventId, undated, latest, input.itemId),
       db
         .prepare(
           `UPDATE inventory_events
@@ -267,38 +247,80 @@ export async function applyAdjustment(
            WHERE id = ? AND applied_at IS NULL`,
         )
         .bind(input.eventId),
+      itemStatement(db, "id", input.itemId),
+      eventStatement(db, input.eventId),
     ]);
   } catch (error) {
     if (error instanceof Error && error.message.includes("CHECK constraint failed")) {
-      throw new PantryError(
-        "Inventory changed before this adjustment completed",
-        409,
-        "inventory_conflict",
-      );
+      throw new PantryError("Inventory cannot be adjusted below zero", 409, "negative_inventory");
     }
 
     throw error;
   }
 
-  const stored = await getEvent(db, input.eventId);
+  const { item, event } = lookupFrom(results, 3, 4);
 
-  if (!stored) {
-    throw new Error("Inventory event could not be reloaded");
-  }
-
-  assertMatchingEvent(stored, input);
-
-  const updated = await getItem(db, input.itemId);
-
-  if (!updated) {
+  if (!item || !event) {
     throw new Error("Adjusted item could not be reloaded");
   }
 
+  assertMatchingEvent(event, input);
+
   return {
-    item: updated,
+    item,
     eventId: input.eventId,
     idempotentReplay: changes(batchResult(results, 0)) === 0,
   };
+}
+
+function replayed(event: EventRow, item: PantryItem, input: AdjustmentInput): AdjustmentResult {
+  assertMatchingEvent(event, input);
+
+  return { item, eventId: input.eventId, idempotentReplay: true };
+}
+
+export async function applyAdjustment(
+  db: D1Database,
+  input: AdjustmentInput,
+): Promise<AdjustmentResult> {
+  const { item, event } = lookupFrom(
+    await db.batch([itemStatement(db, "id", input.itemId), eventStatement(db, input.eventId)]),
+    0,
+    1,
+  );
+
+  if (!item) {
+    throw new PantryError("Inventory item not found", 404, "item_not_found");
+  }
+
+  return event ? replayed(event, item, input) : commitAdjustment(db, input);
+}
+
+/** Apply a station scan to the item its tag is linked to. `admit` runs only for new scans. */
+export async function applyScan(
+  db: D1Database,
+  { rfidUid, ...scan }: ScanInput,
+  admit: () => Promise<void>,
+): Promise<AdjustmentResult> {
+  const { item, event } = lookupFrom(
+    await db.batch([itemStatement(db, "rfid_uid", rfidUid), eventStatement(db, scan.eventId)]),
+    0,
+    1,
+  );
+
+  if (!item) {
+    throw new PantryError("This RFID tag is not linked to a pantry item", 404, "tag_not_linked");
+  }
+
+  const input = { ...scan, itemId: item.id };
+
+  if (event) {
+    return replayed(event, item, input);
+  }
+
+  await admit();
+
+  return commitAdjustment(db, input);
 }
 
 /**
@@ -359,7 +381,10 @@ export async function linkItem(
   if (correctingQuantity) {
     set("quantity", correctedQuantity);
     // An expression, not a bound value: the positional values below stay aligned.
-    assignments.push("counted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
+    assignments.push(
+      "counted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+      "count_doubted_at = NULL",
+    );
   }
 
   assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
@@ -368,6 +393,8 @@ export async function linkItem(
   if (correctingQuantity) {
     values.push(expectedQuantity);
   }
+
+  let updated: PantryItem | undefined;
 
   try {
     const statements: D1PreparedStatement[] = [];
@@ -403,16 +430,20 @@ export async function linkItem(
            WHERE id = ?${correctingQuantity ? " AND quantity = ?" : ""}`,
         )
         .bind(...values),
+      itemStatement(db, "id", itemId),
     );
     const results = await db.batch(statements);
 
-    if (changes(batchResult(results, -1)) === 0) {
+    if (changes(batchResult(results, -2)) === 0) {
       throw new PantryError(
         "Inventory changed before this correction completed. Refresh the pantry and try again.",
         409,
         "inventory_conflict",
       );
     }
+
+    // SAFETY: The last statement is itemStatement, which projects exactly PantryItem.
+    updated = batchResult(results, -1).results[0] as PantryItem | undefined;
   } catch (error) {
     if (error instanceof Error && error.message.includes("UNIQUE")) {
       throw new PantryError("That RFID tag is already linked to another item", 409, "tag_in_use");
@@ -435,8 +466,6 @@ export async function linkItem(
     throw error;
   }
 
-  const updated = await getItem(db, itemId);
-
   if (!updated) {
     throw new Error("Linked item could not be reloaded");
   }
@@ -444,19 +473,21 @@ export async function linkItem(
   return updated;
 }
 
-export async function getSnapshot(db: D1Database): Promise<PantrySnapshot> {
-  const generatedAt = new Date();
+function itemsStatement(db: D1Database): D1PreparedStatement {
+  return db.prepare(
+    `SELECT ${itemColumns}
+     FROM items
+     ORDER BY
+       CASE WHEN quantity < target_quantity THEN 0 ELSE 1 END,
+       name COLLATE NOCASE,
+       id
+     LIMIT ${maxItems}`,
+  );
+}
 
-  const queryResults = await db.batch<PantryItem | InventoryActivity | LatestChangeRow>([
-    db.prepare(
-      `SELECT ${itemColumns}
-       FROM items
-       ORDER BY
-         CASE WHEN quantity < target_quantity THEN 0 ELSE 1 END,
-         name COLLATE NOCASE
-       LIMIT ${maxItems}`,
-    ),
-    db.prepare(
+function activityStatement(db: D1Database, limit: number): D1PreparedStatement {
+  return db
+    .prepare(
       `SELECT
          inventory_events.id AS eventId,
          inventory_events.item_id AS itemId,
@@ -466,42 +497,90 @@ export async function getSnapshot(db: D1Database): Promise<PantrySnapshot> {
          inventory_events.source,
          inventory_events.reason,
          inventory_events.device_id AS deviceId,
-         inventory_events.created_at AS createdAt
+         inventory_events.created_at AS createdAt,
+         inventory_events.occurred_at AS occurredAt,
+         inventory_events.absorbed_by_count_at IS NOT NULL AS alreadyCounted
        FROM inventory_events
        JOIN items ON items.id = inventory_events.item_id
        WHERE inventory_events.applied_at IS NOT NULL
        ORDER BY inventory_events.created_at DESC
-       LIMIT 30`,
-    ),
-    // The latest applied change explains why each queued item is low.
+       LIMIT ?`,
+    )
+    .bind(limit);
+}
+
+function activityFrom(rows: ActivityRow[]): InventoryActivity[] {
+  return rows.map((row) => ({ ...row, alreadyCounted: row.alreadyCounted === 1 }));
+}
+
+function summarize(items: PantryItem[]): PantrySnapshot["summary"] {
+  const low = items.filter((item) => item.quantity < item.targetQuantity);
+
+  return {
+    itemCount: items.length,
+    lowStockCount: low.length,
+    unitsNeeded: low.reduce((sum, item) => sum + item.targetQuantity - item.quantity, 0),
+  };
+}
+
+/** Items and totals, without the change history unless `activity` asks for some. */
+export async function getInventory(
+  db: D1Database,
+  activity: number,
+): Promise<Pick<PantrySnapshot, "generatedAt" | "summary" | "items" | "recentActivity">> {
+  const generatedAt = new Date().toISOString();
+
+  const results = await db.batch<PantryItem | ActivityRow>([
+    itemsStatement(db),
+    ...(activity > 0 ? [activityStatement(db, activity)] : []),
+  ]);
+
+  // SAFETY: D1 batch preserves statement order, and itemsStatement projects PantryItem.
+  const items = batchResult(results, 0).results as PantryItem[];
+  // SAFETY: The second statement, when present, projects exactly ActivityRow.
+  const recent = (results[1]?.results ?? []) as ActivityRow[];
+
+  return {
+    generatedAt,
+    summary: summarize(items),
+    items,
+    recentActivity: activityFrom(recent),
+  };
+}
+
+export async function getSnapshot(db: D1Database): Promise<PantrySnapshot> {
+  const generatedAt = new Date();
+
+  const queryResults = await db.batch<PantryItem | ActivityRow | LatestChangeRow>([
+    itemsStatement(db),
+    activityStatement(db, 30),
+    // The latest change that moved stock explains why each queued item is low.
     db.prepare(
-      `SELECT itemId, delta, source, reason, createdAt
-       FROM (
-         SELECT
-           item_id AS itemId,
-           delta,
-           source,
-           reason,
-           created_at AS createdAt,
-           ROW_NUMBER() OVER (
-             PARTITION BY item_id ORDER BY created_at DESC, rowid DESC
-           ) AS position
+      `SELECT
+         events.item_id AS itemId,
+         events.delta,
+         events.source,
+         events.reason,
+         COALESCE(events.occurred_at, events.created_at) AS createdAt
+       FROM items
+       JOIN inventory_events AS events ON events.rowid = (
+         SELECT rowid
          FROM inventory_events
-         WHERE applied_at IS NOT NULL
-           AND item_id IN (SELECT id FROM items WHERE quantity < target_quantity)
+         WHERE item_id = items.id
+           AND applied_at IS NOT NULL
+           AND absorbed_by_count_at IS NULL
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT 1
        )
-       WHERE position = 1`,
+       WHERE items.quantity < items.target_quantity`,
     ),
   ]);
 
-  const itemsResult = batchResult(queryResults, 0);
-  const activityResult = batchResult(queryResults, 1);
   // SAFETY: D1 batch preserves statement order; the first SELECT uses itemColumns,
   // whose aliases and database columns exactly match PantryItem.
-  const items = itemsResult.results as PantryItem[];
-  // SAFETY: The second SELECT explicitly projects InventoryActivity columns and aliases;
-  // D1 returns its rows at batch index 1, without mixing the first statement’s rows.
-  const recentActivity = activityResult.results as InventoryActivity[];
+  const items = batchResult(queryResults, 0).results as PantryItem[];
+  // SAFETY: The second statement projects exactly ActivityRow's columns and aliases.
+  const recentActivity = activityFrom(batchResult(queryResults, 1).results as ActivityRow[]);
   // SAFETY: The third SELECT projects exactly LatestChangeRow's columns and aliases.
   const latestChanges = batchResult(queryResults, 2).results as LatestChangeRow[];
 
@@ -521,17 +600,14 @@ export async function getSnapshot(db: D1Database): Promise<PantrySnapshot> {
       catalogProvider: item.catalogProvider,
       providerItemId: item.providerItemId,
       countedAt: item.countedAt,
-      countStatus: countStatus(item.countedAt, generatedAt),
+      countDoubtedAt: item.countDoubtedAt,
+      countStatus: countStatus(item, generatedAt),
       lastChange: lastChangeByItem.get(item.id) ?? null,
     }));
 
   return {
     generatedAt: generatedAt.toISOString(),
-    summary: {
-      itemCount: items.length,
-      lowStockCount: shoppingQueue.length,
-      unitsNeeded: shoppingQueue.reduce((sum, item) => sum + item.quantityNeeded, 0),
-    },
+    summary: summarize(items),
     items,
     shoppingQueue,
     recentActivity,
@@ -550,7 +626,9 @@ export async function pruneInventoryEvents(
     throw new Error("Invalid inventory event retention period");
   }
 
-  const cutoff = `-${retentionDays} days`;
+  // One bound value for both statements: an event is archived exactly when it is deleted.
+  // Comparing the stored ISO text directly lets SQLite use idx_events_created.
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
 
   const results = await db.batch<CountRow>([
     db
@@ -559,13 +637,13 @@ export async function pruneInventoryEvents(
           (id, item_id, delta, source, reason, device_id)
          SELECT id, item_id, delta, source, reason, device_id
          FROM inventory_events
-         WHERE julianday(created_at) < julianday('now', ?)`,
+         WHERE created_at < ?`,
       )
       .bind(cutoff),
     db
       .prepare(
         `DELETE FROM inventory_events
-         WHERE julianday(created_at) < julianday('now', ?)`,
+         WHERE created_at < ?`,
       )
       .bind(cutoff),
     db.prepare("SELECT COUNT(*) AS count FROM event_tombstones"),

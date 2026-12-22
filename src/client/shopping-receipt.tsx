@@ -16,6 +16,10 @@ function countLabel(item: ShoppingItem): string {
     return `Counted ${formatDate(item.countedAt)}`;
   }
 
+  if (item.countDoubtedAt) {
+    return "Count needs a check · a late scan may already be in it";
+  }
+
   return item.countedAt
     ? `Count needs a check · last counted ${formatDate(item.countedAt)}`
     : "Count needs a check · never counted";

@@ -2,14 +2,7 @@ import { z } from "zod";
 
 import { dashboardAuth, hasDashboardSession } from "./dashboard-session";
 import { hasDeviceAccess } from "./auth";
-import {
-  applyAdjustment,
-  createItem,
-  getItemByTag,
-  getSnapshot,
-  hasInventoryEvent,
-  linkItem,
-} from "./repository";
+import { applyAdjustment, applyScan, createItem, getSnapshot, linkItem } from "./repository";
 import {
   adjustInventorySchema,
   createItemSchema,
@@ -162,28 +155,28 @@ async function route(request: Request, env: Cloudflare.Env): Promise<Response> {
     }
 
     const input = await body(request, deviceScanSchema);
-    const item = await getItemByTag(env.DB, input.tagUid);
 
-    if (!item) {
-      throw new PantryError("This RFID tag is not linked to a pantry item", 404, "tag_not_linked");
-    }
+    const result = await applyScan(
+      env.DB,
+      {
+        eventId: input.eventId,
+        rfidUid: input.tagUid,
+        delta: input.mode === "restock" ? input.amount : -input.amount,
+        source: "device",
+        reason: `RFID ${input.mode}`,
+        deviceId: env.DEVICE_ID,
+        ...(input.ageMs !== undefined && {
+          age: { ms: input.ageMs, isMinimum: input.ageIsMinimum },
+        }),
+      },
+      async () => {
+        const writeLimit = await env.DEVICE_RATE_LIMIT.limit({ key: env.DEVICE_ID });
 
-    if (!(await hasInventoryEvent(env.DB, input.eventId))) {
-      const writeLimit = await env.DEVICE_RATE_LIMIT.limit({ key: env.DEVICE_ID });
-
-      if (!writeLimit.success) {
-        throw new PantryError("Device scan rate limit exceeded", 429, "rate_limited");
-      }
-    }
-
-    const result = await applyAdjustment(env.DB, {
-      eventId: input.eventId,
-      itemId: item.id,
-      delta: input.mode === "restock" ? input.amount : -input.amount,
-      source: "device",
-      reason: `RFID ${input.mode}`,
-      deviceId: env.DEVICE_ID,
-    });
+        if (!writeLimit.success) {
+          throw new PantryError("Device scan rate limit exceeded", 429, "rate_limited");
+        }
+      },
+    );
 
     return json(result, result.idempotentReplay ? 200 : 201);
   }

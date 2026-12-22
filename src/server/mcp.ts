@@ -1,11 +1,17 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
-import { itemSchema, pantrySnapshotSchema, type ShoppingNeed } from "../shared/pantry";
-import { applyAdjustment, getSnapshot, linkItem } from "./repository";
-import { mcpAdjustSchema, mcpLinkSchema, shoppingExportSchema } from "./schemas";
-import type { McpAccess } from "./types";
-import { PantryError } from "./types";
+import { itemSchema, type ShoppingNeed } from "../shared/pantry";
+import { countStatusSchema, inventorySourceSchema } from "../shared/pantry-enums";
+import { applyAdjustment, getInventory, getSnapshot, linkItem } from "./repository";
+import {
+  mcpAdjustSchema,
+  mcpLinkSchema,
+  shoppingExportSchema,
+  snapshotQuerySchema,
+} from "./schemas";
+import type { McpAccess, PantryItem } from "./types";
+import { countStatus, PantryError } from "./types";
 
 const adjustmentResultSchema = z.object({
   item: itemSchema,
@@ -13,9 +19,98 @@ const adjustmentResultSchema = z.object({
   idempotentReplay: z.boolean(),
 });
 
+/** What an assistant needs per item. Absent optional fields mean "none", to save tokens. */
+const snapshotViewSchema = z.object({
+  generatedAt: z.string(),
+  summary: z.object({
+    itemCount: z.number(),
+    lowStockCount: z.number(),
+    unitsNeeded: z.number(),
+    needsCheckCount: z.number(),
+  }),
+  matchedCount: z.number(),
+  items: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      unit: z.string(),
+      quantity: z.number(),
+      targetQuantity: z.number(),
+      countStatus: countStatusSchema,
+      rfidUid: z.string().optional(),
+      catalogProvider: z.string().optional(),
+      providerItemId: z.string().optional(),
+    }),
+  ),
+  nextOffset: z.number().optional(),
+  recentActivity: z
+    .array(
+      z.object({
+        itemId: z.string(),
+        itemName: z.string(),
+        delta: z.number(),
+        source: inventorySourceSchema,
+        reason: z.string(),
+        at: z.string(),
+        alreadyCounted: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+});
+
+function snapshotView(
+  snapshot: Awaited<ReturnType<typeof getInventory>>,
+  { search, status, limit, offset, activity }: z.infer<typeof snapshotQuerySchema>,
+): z.infer<typeof snapshotViewSchema> {
+  const now = new Date(snapshot.generatedAt);
+  const words = search?.toLowerCase().split(/\s+/) ?? [];
+  const needsCheck = (item: PantryItem) => countStatus(item, now) === "needs_check";
+
+  const matched = snapshot.items.filter((item) => {
+    const name = item.name.toLowerCase();
+
+    return (
+      words.every((word) => name.includes(word)) &&
+      (status !== "low" || item.quantity < item.targetQuantity) &&
+      (status !== "needs_check" || needsCheck(item))
+    );
+  });
+
+  const end = offset + limit;
+
+  return {
+    generatedAt: snapshot.generatedAt,
+    summary: { ...snapshot.summary, needsCheckCount: snapshot.items.filter(needsCheck).length },
+    matchedCount: matched.length,
+    items: matched.slice(offset, end).map((item) => ({
+      id: item.id,
+      name: item.name,
+      unit: item.unit,
+      quantity: item.quantity,
+      targetQuantity: item.targetQuantity,
+      countStatus: countStatus(item, now),
+      ...(item.rfidUid && { rfidUid: item.rfidUid }),
+      ...(item.catalogProvider && { catalogProvider: item.catalogProvider }),
+      ...(item.providerItemId && { providerItemId: item.providerItemId }),
+    })),
+    ...(end < matched.length && { nextOffset: end }),
+    ...(activity > 0 && {
+      recentActivity: snapshot.recentActivity.map((change) => ({
+        itemId: change.itemId,
+        itemName: change.itemName,
+        delta: change.delta,
+        source: change.source,
+        reason: change.reason,
+        at: change.occurredAt ?? change.createdAt,
+        ...(change.alreadyCounted && { alreadyCounted: true }),
+      })),
+    }),
+  };
+}
+
 function result<T extends Record<string, unknown>>(value: T) {
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
+    content: [{ type: "text" as const, text: JSON.stringify(value) }],
     structuredContent: value,
   };
 }
@@ -52,9 +147,9 @@ export function createPantryMcpServer(env: Cloudflare.Env, access: McpAccess): M
     {
       title: "Pantry snapshot",
       description:
-        "Read the current pantry inventory, low-stock summary, derived shopping queue, and recent changes.",
-      inputSchema: z.object({}),
-      outputSchema: pantrySnapshotSchema,
+        "Read pantry items and totals. Use search to look up an item and status to list only low stock or counts that need a check. summary covers the whole pantry; items is one page of matchedCount matches, with nextOffset when more remain. For the reasons behind a shopping list, use shopping_queue_export.",
+      inputSchema: snapshotQuerySchema,
+      outputSchema: snapshotViewSchema,
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -62,9 +157,9 @@ export function createPantryMcpServer(env: Cloudflare.Env, access: McpAccess): M
         openWorldHint: false,
       },
     },
-    async () => {
+    async (query) => {
       try {
-        return result({ ...(await getSnapshot(env.DB)) });
+        return result(snapshotView(await getInventory(env.DB, query.activity), query));
       } catch (error) {
         return toolError(error);
       }
@@ -96,7 +191,7 @@ export function createPantryMcpServer(env: Cloudflare.Env, access: McpAccess): M
 
         const text =
           format === "json"
-            ? JSON.stringify(snapshot.shoppingQueue, null, 2)
+            ? JSON.stringify(snapshot.shoppingQueue)
             : snapshot.shoppingQueue.length === 0
               ? "Pantry is stocked."
               : snapshot.shoppingQueue.map(markdownQueueLine).join("\n");
