@@ -29,7 +29,7 @@ Add “last confirmed” and “why replenish” details to the existing shoppin
 
 Remaining limits:
 
-- Station scans are relative and never confirm a total, so a station-only household sees "needs a check" until someone confirms on the dashboard.
+- Station scans are relative and never confirm a total, so a station-only household sees "needs a check" until someone runs the pantry check on the dashboard (added 2026-12-22, for every item rather than only queued ones).
 - `lastChange` disappears once an item's history passes the 90-day retention window.
 - The 14-day window is a starting guess; tune it from pilot data.
 

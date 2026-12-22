@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { restoreSession } from "@/client/session";
-import { ApiError, confirmCount, createAdjuster, fetchSnapshot } from "@/client/api";
+import { ApiError, createAdjuster, createItem, fetchSnapshot, recordCount } from "@/client/api";
 import { snapshotSchema } from "@/client/snapshot";
 import { adjustInventorySchema } from "@/server/schemas";
 
@@ -39,7 +39,7 @@ describe("count confirmation request", () => {
       return Promise.resolve(new Response(JSON.stringify({ item: {} }), { status: 200 }));
     });
 
-    await confirmCount("itm/milk", 3);
+    await recordCount("itm/milk", 3);
 
     expect(requests).toEqual([
       {
@@ -168,6 +168,29 @@ function stubBrowserSession(savedKey: string, savedValue: string) {
 
   return storage;
 }
+
+function rejectCreation(status: number, code: string): void {
+  vi.stubGlobal("window", { setTimeout, clearTimeout });
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(Response.json({ error: { code, message: code } }, { status })),
+  );
+}
+
+describe("adding an item", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const item = { id: "itm-new", name: "Flour", unit: "bag", quantity: 1, targetQuantity: 2 };
+
+  it("treats its own ID already existing as an earlier attempt that succeeded", async () => {
+    rejectCreation(409, "item_exists");
+    await expect(createItem(item)).resolves.toBeUndefined();
+  });
+
+  it("still reports a full pantry, which has the same status", async () => {
+    rejectCreation(409, "item_limit");
+    await expect(createItem(item)).rejects.toThrow("item_limit");
+  });
+});
 
 describe("dashboard session upgrade", () => {
   afterEach(() => vi.unstubAllGlobals());

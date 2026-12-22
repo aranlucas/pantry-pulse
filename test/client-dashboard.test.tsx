@@ -89,6 +89,9 @@ function renderQueueView(): string {
       error={null}
       onAdjust={() => {}}
       onConfirmCount={() => {}}
+      checkCount={1}
+      onCheck={() => {}}
+      onAdd={() => {}}
       onLink={() => {}}
       onLock={() => {}}
       onNavigate={() => {}}

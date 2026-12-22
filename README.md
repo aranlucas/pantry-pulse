@@ -19,6 +19,12 @@ A non-null `onHand` is an absolute stock correction. Send `expectedQuantity` wit
 
 Any non-null `onHand`, including one equal to the current count, also records `countedAt`: the last time someone stated the absolute count. An unchanged count updates `countedAt` only and adds no inventory event. Item creation records the initial count. Station scans and +/- adjustments are relative changes and never confirm a total. The shopping queue's **Count is right** button sends `{ "onHand": n, "expectedQuantity": n }`, so a count that changed since the page loaded gets the same `409 inventory_conflict`.
 
+### Pantry check
+
+**Check counts** on the dashboard walks through every item whose count needs a check, not only the low ones: confirm the count, correct it, or skip it. Each answer is saved as it is tapped, with the same `{ "onHand", "expectedQuantity" }` guard. If a scan changed the count first, the item returns at the end with its new count. An item is shown as checked only after the Worker has saved it.
+
+**Add item** creates an item from the dashboard. The form picks the item ID, so repeating a request whose response was lost adds it once.
+
 ### Scans that arrive late
 
 An offline station uploads its scans later, each with its age. A scan made before the item's last count is journaled but does not change stock, because that count already included it; activity shows it as **Already in your count**. After a reboot the station knows only the least age a queued scan can have. If that cannot place the scan before the count, the Worker applies it and sets `countDoubtedAt`, so the item needs a check until someone counts it again. Stations on older firmware send no age, and their scans apply on arrival as before. Deploy the Worker before reflashing the station.

@@ -8,6 +8,7 @@ import { ShoppingReceipt } from "./shopping-receipt";
 import type { InventoryItem, PantrySnapshot, ShoppingItem, View } from "./types";
 
 type DashboardProps = {
+  checkCount: number;
   snapshot: PantrySnapshot;
   activeView: View;
   expandedItemId: string | null;
@@ -17,6 +18,8 @@ type DashboardProps = {
   error: string | null;
   onAdjust: (item: InventoryItem, delta: number) => void;
   onConfirmCount: (item: ShoppingItem) => void;
+  onCheck: () => void;
+  onAdd: () => void;
   onLink: () => void;
   onLock: () => void;
   onNavigate: (view: View) => void;
@@ -25,6 +28,7 @@ type DashboardProps = {
 };
 
 export function Dashboard({
+  checkCount,
   snapshot,
   activeView,
   expandedItemId,
@@ -34,6 +38,8 @@ export function Dashboard({
   error,
   onAdjust,
   onConfirmCount,
+  onCheck,
+  onAdd,
   onLink,
   onLock,
   onNavigate,
@@ -65,7 +71,12 @@ export function Dashboard({
       <main className="dashboard-main" id="main-content" data-active-view={activeView}>
         <section className="inventory-pane" id="pantry-view">
           <div className="inventory-block">
-            <InventoryHeader onLink={onLink} />
+            <InventoryHeader
+              checkCount={checkCount}
+              onCheck={onCheck}
+              onAdd={onAdd}
+              onLink={onLink}
+            />
             <InventoryLedger
               items={snapshot.items}
               expandedItemId={expandedItemId}

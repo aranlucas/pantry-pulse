@@ -1,21 +1,29 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
+import { countStatus } from "../shared/count-status";
+import { AddItemDrawer } from "./add-item-drawer";
 import {
-  confirmCount,
+  ApiError,
   createAdjuster,
+  createItem,
   fetchSnapshot,
   isAuthError,
   isUncertainWrite,
   linkItem,
+  recordCount,
+  type NewItem,
 } from "./api";
 import { Dashboard } from "./dashboard";
 import { errorMessage } from "./format";
 import { LinkItemEditor } from "./link-item-editor";
 import { scrollDashboardToView } from "./motion";
+import { PantryCheck, type CheckOutcome } from "./pantry-check";
 import type { InventoryItem, LinkItemInput, PantrySnapshot, ShoppingItem, View } from "./types";
 
 const uncertainWrite =
   "Pantry Pulse couldn't tell whether that was saved. Check the count and tap again if needed; a retry never applies twice.";
+
+type Panel = { type: "link" } | { type: "add" } | { type: "check"; items: InventoryItem[] };
 
 type OpenPantryProps = {
   initialSnapshot: PantrySnapshot;
@@ -31,10 +39,13 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
   // One per session: OpenPantry remounts after sign-in, so event IDs never cross sessions.
   const [adjuster] = useState(() => createAdjuster());
   const revision = useRef(0);
+  const checkSaves = useRef(new Set<Promise<CheckOutcome>>());
+  const now = new Date(snapshot.generatedAt);
+  const unchecked = snapshot.items.filter((item) => countStatus(item, now) === "needs_check");
 
   function reportError(cause: unknown, message: string): void {
     if (isAuthError(cause)) {
@@ -152,7 +163,7 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
   function confirm(item: ShoppingItem): Promise<void> {
     return updateCount(
       item.itemId,
-      () => confirmCount(item.itemId, item.quantity),
+      () => recordCount(item.itemId, item.quantity),
       `${item.name} count confirmed.`,
       "The count could not be confirmed.",
       "The count was confirmed, but the pantry could not refresh. Try again to refresh.",
@@ -179,14 +190,109 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
       return;
     }
 
-    setDrawerOpen(false);
+    setPanel(null);
     setNotice(`${input.name || "Item"} linked to the pantry station.`);
     await reload("The link was saved, but the pantry could not refresh. Try again to refresh.");
+  }
+
+  async function addItem(item: NewItem): Promise<void> {
+    revision.current += 1;
+    setError(null);
+
+    try {
+      await createItem(item);
+    } catch (cause) {
+      if (isCurrent() && isAuthError(cause)) {
+        onLock(errorMessage(cause, "Sign in to access this pantry."));
+
+        return;
+      }
+
+      throw cause;
+    }
+
+    if (!isCurrent()) {
+      return;
+    }
+
+    setPanel(null);
+    setNotice(`${item.name} added.`);
+    await reload("The item was added, but the pantry could not refresh. Try again to refresh.");
+  }
+
+  /** Save one count from the pantry check, or say what the item looks like now. */
+  async function saveCheck(item: InventoryItem, quantity: number): Promise<CheckOutcome> {
+    revision.current += 1;
+
+    try {
+      await recordCount(item.id, quantity, item.quantity);
+
+      return { saved: true };
+    } catch (cause) {
+      if (isAuthError(cause)) {
+        if (isCurrent()) {
+          onLock(errorMessage(cause, "Sign in to access this pantry."));
+        }
+
+        return { saved: false, item, note: "Sign in, then count it again" };
+      }
+
+      const latest = await fetchSnapshot().then(
+        ({ items }) => items.find(({ id }) => id === item.id),
+        () => null,
+      );
+
+      // The response was lost, but the count is there.
+      if (latest?.quantity === quantity && latest.countedAt !== item.countedAt) {
+        return { saved: true };
+      }
+
+      const changed = cause instanceof ApiError && cause.status === 409;
+
+      return {
+        saved: false,
+        item: latest ?? item,
+        note: changed ? "Changed while you were counting" : "That count was not saved",
+      };
+    }
+  }
+
+  async function trackCheck(item: InventoryItem, quantity: number): Promise<CheckOutcome> {
+    const save = saveCheck(item, quantity);
+    checkSaves.current.add(save);
+
+    try {
+      return await save;
+    } finally {
+      checkSaves.current.delete(save);
+    }
+  }
+
+  /** Leave the check at once. A count still on its way can no longer return to the deck. */
+  async function leaveCheck(next: Panel | null = null): Promise<void> {
+    setPanel(next);
+    const outcomes = await Promise.all(checkSaves.current);
+
+    if (!isCurrent()) {
+      return;
+    }
+
+    await reload();
+    const lost = outcomes.flatMap((outcome) => (outcome.saved ? [] : [outcome.item.name]));
+
+    if (lost.length && isCurrent()) {
+      setError(`Not saved: ${lost.join(", ")}. Count again when you can.`);
+    }
   }
 
   function navigate(view: View): void {
     setActiveView(view);
     scrollDashboardToView(view);
+  }
+
+  async function showQueue(): Promise<void> {
+    navigate("queue");
+    await leaveCheck();
   }
 
   return (
@@ -201,17 +307,30 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
         error={error}
         onAdjust={(item, delta) => void adjust(item, delta)}
         onConfirmCount={(item) => void confirm(item)}
-        onLink={() => setDrawerOpen(true)}
+        checkCount={unchecked.length}
+        onCheck={() => setPanel({ type: "check", items: unchecked })}
+        onAdd={() => setPanel({ type: "add" })}
+        onLink={() => setPanel({ type: "link" })}
         onLock={() => onLock()}
         onNavigate={navigate}
         onRetry={() => void refresh()}
         onToggle={(id) => setExpandedItemId((current) => (current === id ? null : id))}
       />
-      {drawerOpen ? (
-        <LinkItemEditor
-          items={snapshot.items}
-          onClose={() => setDrawerOpen(false)}
-          onSave={saveLink}
+      {panel?.type === "link" ? (
+        <LinkItemEditor items={snapshot.items} onClose={() => setPanel(null)} onSave={saveLink} />
+      ) : null}
+      {panel?.type === "add" ? (
+        <AddItemDrawer onClose={() => setPanel(null)} onSave={addItem} />
+      ) : null}
+      {panel?.type === "check" ? (
+        <PantryCheck
+          items={panel.items}
+          queueCount={snapshot.shoppingQueue.length}
+          onSave={trackCheck}
+          onFinish={() => void reload()}
+          onClose={() => void leaveCheck()}
+          onAddItem={() => void leaveCheck({ type: "add" })}
+          onShowQueue={() => void showQueue()}
         />
       ) : null}
     </>

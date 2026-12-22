@@ -1,5 +1,6 @@
 import {
   Bean,
+  ListChecks,
   ChevronDown,
   ChevronUp,
   Coffee,
@@ -32,7 +33,7 @@ function progressFor(item: InventoryItem): number {
 
 type ItemIconProps = { name: string };
 
-function ItemIcon({ name }: ItemIconProps): ReactNode {
+export function ItemIcon({ name }: ItemIconProps): ReactNode {
   const normalized = name.toLowerCase();
 
   if (normalized.includes("milk")) {
@@ -58,9 +59,19 @@ function ItemIcon({ name }: ItemIconProps): ReactNode {
   return <Package size={23} strokeWidth={1.7} />;
 }
 
-type InventoryHeaderProps = { onLink: () => void };
+type InventoryHeaderProps = {
+  checkCount: number;
+  onCheck: () => void;
+  onAdd: () => void;
+  onLink: () => void;
+};
 
-export function InventoryHeader({ onLink }: InventoryHeaderProps): ReactNode {
+export function InventoryHeader({
+  checkCount,
+  onCheck,
+  onAdd,
+  onLink,
+}: InventoryHeaderProps): ReactNode {
   return (
     <div className="inventory-header">
       <div>
@@ -70,10 +81,22 @@ export function InventoryHeader({ onLink }: InventoryHeaderProps): ReactNode {
           Live stock from your pantry station. Adjust a count when you need to.
         </p>
       </div>
-      <button className="secondary-button link-button" type="button" onClick={onLink}>
-        <Tag size={18} strokeWidth={1.8} aria-hidden="true" />
-        Link a tag
-      </button>
+      <div className="inventory-actions">
+        {checkCount ? (
+          <button className="primary-button check-button" type="button" onClick={onCheck}>
+            <ListChecks size={18} strokeWidth={1.8} aria-hidden="true" />
+            Check {formatNumber(checkCount)} {checkCount === 1 ? "count" : "counts"}
+          </button>
+        ) : null}
+        <button className="secondary-button" type="button" onClick={onAdd}>
+          <Plus size={18} strokeWidth={1.8} aria-hidden="true" />
+          Add item
+        </button>
+        <button className="secondary-button" type="button" onClick={onLink}>
+          <Tag size={18} strokeWidth={1.8} aria-hidden="true" />
+          Link a tag
+        </button>
+      </div>
     </div>
   );
 }
@@ -193,7 +216,7 @@ export function InventoryLedger({
       <section className="empty-state ledger-empty" aria-label="Pantry inventory">
         <PackageOpen size={30} strokeWidth={1.6} aria-hidden="true" />
         <h2>Your pantry is ready for its first item.</h2>
-        <p>Link a tag when an item is available to track.</p>
+        <p>Add what is on the shelf now. Tags can come later.</p>
       </section>
     );
   }
