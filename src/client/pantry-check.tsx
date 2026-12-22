@@ -3,14 +3,12 @@ import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 
 import { canGoBack, deckOf, deckReducer, summarizeDeck, type Card, type Deck } from "./check-deck";
+import type { CheckOutcome } from "./check-save";
 import { Spinner } from "./chrome";
 import { formatDate, formatNumber } from "./format";
 import { ItemIcon } from "./inventory";
 import type { InventoryItem } from "./types";
 import { useModal } from "./use-modal";
-
-/** A save that did not stick comes back with the item to count again and why. */
-export type CheckOutcome = { saved: true } | { saved: false; item: InventoryItem; note: string };
 
 type PantryCheckProps = {
   items: InventoryItem[];
@@ -29,6 +27,11 @@ const largestCount = 100_000;
 
 function plural(count: number, noun: string): string {
   return `${formatNumber(count)} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** Without this, focus drops to the page body once the last card is gone. */
+function focusOnMount(heading: HTMLHeadingElement | null): void {
+  heading?.focus({ preventScroll: true });
 }
 
 type JarsProps = { deck: Deck };
@@ -55,7 +58,7 @@ type CheckCardProps = {
   onSkip: () => void;
 };
 
-function CheckCard({ card: { item, note }, onAnswer, onSkip }: CheckCardProps): ReactNode {
+function CheckCard({ card: { item, note, counted }, onAnswer, onSkip }: CheckCardProps): ReactNode {
   const [draft, setDraft] = useState(String(item.quantity));
   const [armed, setArmed] = useState(false);
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -133,17 +136,26 @@ function CheckCard({ card: { item, note }, onAnswer, onSkip }: CheckCardProps): 
         className="primary-button check-confirm"
         type="submit"
         ref={confirmRef}
+        data-first-field
         aria-describedby="check-item check-context"
         aria-disabled={!armed || count === null}
       >
-        {count === null
-          ? "Enter a whole number"
-          : count === item.quantity
-            ? "Count is right"
-            : `Save ${formatNumber(count)}`}
+        {count === null ? (
+          "Enter a whole number"
+        ) : count === item.quantity ? (
+          <>
+            Count is right
+            <span className="sr-only">{`${formatNumber(count)} ${item.unit}`}</span>
+          </>
+        ) : (
+          <>
+            Save {formatNumber(count)}
+            <span className="sr-only">{item.unit}</span>
+          </>
+        )}
       </button>
       <button className="check-skip" type="button" onClick={onSkip}>
-        Skip for now
+        {counted ? "Keep the saved count" : "Skip for now"}
       </button>
     </form>
   );
@@ -171,7 +183,7 @@ export function PantryCheck({
 
     dispatch(
       outcome.saved
-        ? { type: "saved", itemId: item.id }
+        ? { type: "saved", item: outcome.item }
         : { type: "returned", item: outcome.item, note: outcome.note },
     );
   }
@@ -227,7 +239,9 @@ export function PantryCheck({
       ) : finished ? (
         <div className="check-card check-done">
           <p className="eyebrow">{skipped ? "Partly checked" : "Shelves match the ledger"}</p>
-          <h2>{checked ? `${plural(checked, "item")} checked` : "Nothing checked yet"}</h2>
+          <h2 ref={focusOnMount} tabIndex={-1}>
+            {checked ? `${plural(checked, "item")} checked` : "Nothing checked yet"}
+          </h2>
           <p className="check-context">
             {corrected ? `${plural(corrected, "count")} corrected.` : ""}
             {checked && !corrected ? "Every count was right." : ""}

@@ -21,7 +21,7 @@ Any non-null `onHand`, including one equal to the current count, also records `c
 
 ### Pantry check
 
-**Check counts** on the dashboard walks through every item whose count needs a check, not only the low ones: confirm the count, correct it, or skip it. Each answer is saved as it is tapped, with the same `{ "onHand", "expectedQuantity" }` guard. If a scan changed the count first, the item returns at the end with its new count. An item is shown as checked only after the Worker has saved it.
+**Check counts** on the dashboard walks through every item whose count needs a check, not only the low ones: confirm the count, correct it, or skip it. Going back and leaving a saved count alone keeps it. Each answer is saved as it is tapped, with the same `{ "onHand", "expectedQuantity" }` guard. If a scan changed the count first, the item returns at the end with its new count. An item is shown as checked only after the Worker has saved it.
 
 **Add item** creates an item from the dashboard. The form picks the item ID, so repeating a request whose response was lost adds it once.
 

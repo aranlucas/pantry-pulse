@@ -39,12 +39,14 @@ describe("pantry check deck", () => {
 
     expect(upcoming(answered)).toEqual(["rice", "oats"]);
     expect(summarizeDeck(answered)).toMatchObject({ checked: 0, saving: 1 });
-    expect(summarizeDeck(deckReducer(answered, { type: "saved", itemId: "beans" }))).toEqual({
-      checked: 1,
-      corrected: 1,
-      skipped: 0,
-      saving: 0,
-    });
+    expect(summarizeDeck(deckReducer(answered, { type: "saved", item: item("beans", 2) }))).toEqual(
+      {
+        checked: 1,
+        corrected: 1,
+        skipped: 0,
+        saving: 0,
+      },
+    );
   });
 
   it("puts a count that did not save at the end, never under the reader's thumb", () => {
@@ -62,7 +64,7 @@ describe("pantry check deck", () => {
       { type: "skip" },
       { type: "skip" },
       { type: "answer", quantity: 5 },
-      { type: "saved", itemId: "beans" },
+      { type: "saved", item: item("beans", 5) },
     ] satisfies DeckAction[];
 
     expect(summarizeDeck(agreed.reduce<Deck>(deckReducer, deck))).toMatchObject({
@@ -76,16 +78,26 @@ describe("pantry check deck", () => {
     expect(canGoBack(saving)).toBe(false);
     expect(deckReducer(saving, { type: "back" })).toBe(saving);
 
-    const reopened = deckReducer(deckReducer(saving, { type: "saved", itemId: "beans" }), {
+    const saved = { ...item("beans", 4), countedAt: "2026-12-22T10:00:00.000Z" };
+
+    const reopened = deckReducer(deckReducer(saving, { type: "saved", item: saved }), {
       type: "back",
     });
 
-    // The next save must expect 4, the count the pantry now holds.
-    expect(reopened.cards[0]).toMatchObject({ item: { id: "beans", quantity: 4 }, before: 3 });
+    // The next save must expect 4, counted just now: what the pantry holds.
+    expect(reopened.cards[0]).toMatchObject({ item: saved, before: 3 });
+
+    // Leaving it alone keeps the correction that was already saved.
+    expect(summarizeDeck(deckReducer(reopened, { type: "skip" }))).toEqual({
+      checked: 1,
+      corrected: 1,
+      skipped: 0,
+      saving: 0,
+    });
 
     const undone = [
       { type: "answer", quantity: 3 },
-      { type: "saved", itemId: "beans" },
+      { type: "saved", item: item("beans", 3) },
     ] satisfies DeckAction[];
 
     expect(summarizeDeck(undone.reduce<Deck>(deckReducer, reopened))).toMatchObject({

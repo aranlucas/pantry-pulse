@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { restoreSession } from "@/client/session";
 import { ApiError, createAdjuster, createItem, fetchSnapshot, recordCount } from "@/client/api";
-import { snapshotSchema } from "@/client/snapshot";
+import { saveCheckedCount } from "@/client/check-save";
+import { savedItemSchema, snapshotSchema } from "@/client/snapshot";
 import { adjustInventorySchema } from "@/server/schemas";
 
 describe("API error boundary", () => {
@@ -36,7 +37,7 @@ describe("count confirmation request", () => {
         body: z.json().parse(JSON.parse(z.string().parse(init?.body))),
       });
 
-      return Promise.resolve(new Response(JSON.stringify({ item: {} }), { status: 200 }));
+      return Promise.resolve(Response.json({ item: { id: "itm/milk", quantity: 3 } }));
     });
 
     await recordCount("itm/milk", 3);
@@ -169,26 +170,64 @@ function stubBrowserSession(savedKey: string, savedValue: string) {
   return storage;
 }
 
-function rejectCreation(status: number, code: string): void {
+/** The write gets `outcome`; afterwards the pantry holds `items`. */
+function stubWrite(outcome: Outcome, items: unknown[]): void {
   vi.stubGlobal("window", { setTimeout, clearTimeout });
-  vi.stubGlobal("fetch", () =>
-    Promise.resolve(Response.json({ error: { code, message: code } }, { status })),
+  vi.stubGlobal("fetch", (url: string) =>
+    url === "/api/snapshot" ? Promise.resolve(Response.json({ items })) : outcome(),
   );
 }
 
 describe("adding an item", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  const item = { id: "itm-new", name: "Flour", unit: "bag", quantity: 1, targetQuantity: 2 };
+  const flour = { id: "itm-new", name: "Flour", unit: "bag", quantity: 1, targetQuantity: 2 };
+  const sugar = { ...flour, name: "Sugar" };
 
-  it("treats its own ID already existing as an earlier attempt that succeeded", async () => {
-    rejectCreation(409, "item_exists");
-    await expect(createItem(item)).resolves.toBeUndefined();
+  // A repeated ID is rejected as existing, or as over the limit once the pantry is full.
+  it.each([
+    ["lost its response", offline],
+    ["was repeated", rejected(409)],
+  ])("succeeds when the pantry holds the item although the request %s", async (_, outcome) => {
+    stubWrite(outcome, [flour]);
+    await expect(createItem(flour)).resolves.toBeUndefined();
   });
 
-  it("still reports a full pantry, which has the same status", async () => {
-    rejectCreation(409, "item_limit");
-    await expect(createItem(item)).rejects.toThrow("item_limit");
+  it("never reports an edited form as added when an earlier version was", async () => {
+    stubWrite(rejected(409), [flour]);
+    await expect(createItem(sugar)).rejects.toThrow("already added Flour");
+  });
+
+  it("reports a failure when the pantry does not hold the item", async () => {
+    stubWrite(rejected(409), []);
+    await expect(createItem(flour)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+function stored(quantity: number, countedAt: string, countDoubtedAt: string | null = null) {
+  return savedItemSchema.parse({ item: { id: "itm-milk", quantity, countedAt, countDoubtedAt } })
+    .item;
+}
+
+describe("saving a count from the pantry check", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const shown = stored(2, "2026-12-22T10:00:00.000Z");
+  const recounted = "2026-12-22T10:05:00.000Z";
+
+  it("recognises its own count after a lost response", async () => {
+    const latest = stored(3, recounted);
+    stubWrite(timedOut, [latest]);
+    await expect(saveCheckedCount(shown, 3)).resolves.toEqual({ saved: true, item: latest });
+  });
+
+  it.each([
+    ["someone else's count after a rejection", rejected(409), stored(3, recounted)],
+    ["a scan that reached the same number", timedOut, stored(3, "2026-12-22T10:00:00.000Z")],
+    ["a count a late scan put in doubt", timedOut, stored(3, recounted, recounted)],
+  ])("does not claim %s as its own", async (_, outcome, latest) => {
+    stubWrite(outcome, [latest]);
+    await expect(saveCheckedCount(shown, 3)).resolves.toMatchObject({ saved: false, item: latest });
   });
 });
 

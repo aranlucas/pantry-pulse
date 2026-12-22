@@ -13,11 +13,12 @@ import {
   recordCount,
   type NewItem,
 } from "./api";
+import { saveCheckedCount, type CheckOutcome } from "./check-save";
 import { Dashboard } from "./dashboard";
 import { errorMessage } from "./format";
 import { LinkItemEditor } from "./link-item-editor";
 import { scrollDashboardToView } from "./motion";
-import { PantryCheck, type CheckOutcome } from "./pantry-check";
+import { PantryCheck } from "./pantry-check";
 import type { InventoryItem, LinkItemInput, PantrySnapshot, ShoppingItem, View } from "./types";
 
 const uncertainWrite =
@@ -110,7 +111,7 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
 
   async function updateCount(
     itemId: string,
-    write: () => Promise<void>,
+    write: () => Promise<InventoryItem | void>,
     success: string,
     failure: string,
     refreshFailure: string,
@@ -208,6 +209,11 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
         return;
       }
 
+      // An earlier try went through: show its item behind the form.
+      if (isCurrent() && cause instanceof ApiError && cause.code === "item_exists") {
+        await reload();
+      }
+
       throw cause;
     }
 
@@ -220,40 +226,17 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
     await reload("The item was added, but the pantry could not refresh. Try again to refresh.");
   }
 
-  /** Save one count from the pantry check, or say what the item looks like now. */
   async function saveCheck(item: InventoryItem, quantity: number): Promise<CheckOutcome> {
     revision.current += 1;
 
     try {
-      await recordCount(item.id, quantity, item.quantity);
-
-      return { saved: true };
+      return await saveCheckedCount(item, quantity);
     } catch (cause) {
-      if (isAuthError(cause)) {
-        if (isCurrent()) {
-          onLock(errorMessage(cause, "Sign in to access this pantry."));
-        }
-
-        return { saved: false, item, note: "Sign in, then count it again" };
+      if (isCurrent()) {
+        onLock(errorMessage(cause, "Sign in to access this pantry."));
       }
 
-      const latest = await fetchSnapshot().then(
-        ({ items }) => items.find(({ id }) => id === item.id),
-        () => null,
-      );
-
-      // The response was lost, but the count is there.
-      if (latest?.quantity === quantity && latest.countedAt !== item.countedAt) {
-        return { saved: true };
-      }
-
-      const changed = cause instanceof ApiError && cause.status === 409;
-
-      return {
-        saved: false,
-        item: latest ?? item,
-        note: changed ? "Changed while you were counting" : "That count was not saved",
-      };
+      return { saved: false, item, note: "Sign in, then count it again" };
     }
   }
 

@@ -1,5 +1,5 @@
-import type { LinkItemInput, PantrySnapshot } from "./types";
-import { snapshotSchema } from "./snapshot";
+import type { InventoryItem, LinkItemInput, PantrySnapshot } from "./types";
+import { savedItemSchema, snapshotSchema } from "./snapshot";
 import { z } from "zod";
 
 export class ApiError extends Error {
@@ -207,16 +207,23 @@ export async function linkItem(itemId: string, input: LinkItemInput): Promise<vo
 /**
  * Record the on-hand count someone stated while the dashboard showed `expected`.
  * Sends only the compare-and-set count, so it can never touch tag or catalog links.
+ * Returns the item as saved.
  */
 export async function recordCount(
   itemId: string,
   quantity: number,
   expected = quantity,
-): Promise<void> {
-  await requestJson(`/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
-    method: "POST",
-    body: JSON.stringify({ onHand: quantity, expectedQuantity: expected }),
-  });
+): Promise<InventoryItem> {
+  const { item } = await requestJson(
+    `/api/items/${encodeURIComponent(itemId)}/link`,
+    savedItemSchema,
+    {
+      method: "POST",
+      body: JSON.stringify({ onHand: quantity, expectedQuantity: expected }),
+    },
+  );
+
+  return item;
 }
 
 export type NewItem = Pick<
@@ -224,7 +231,10 @@ export type NewItem = Pick<
   "id" | "name" | "unit" | "quantity" | "targetQuantity"
 >;
 
-/** Add an item under a caller-chosen random ID, so repeating the request adds it once. */
+/**
+ * Add an item under a caller-chosen random ID, so repeating the request adds it once.
+ * When an earlier attempt may have gone through, the pantry says what it added.
+ */
 export async function createItem(item: NewItem): Promise<void> {
   try {
     await requestJson("/api/items", ignoredResponse, {
@@ -232,9 +242,33 @@ export async function createItem(item: NewItem): Promise<void> {
       body: JSON.stringify(item),
     });
   } catch (cause) {
-    // An earlier attempt with this ID went through, but its response was lost.
-    if (!(cause instanceof ApiError && cause.code === "item_exists")) {
+    const conflict = cause instanceof ApiError && cause.status === 409;
+
+    if (!conflict && !isUncertainWrite(cause)) {
       throw cause;
+    }
+
+    const added = await fetchSnapshot().then(
+      ({ items }) => items.find(({ id }) => id === item.id),
+      () => null,
+    );
+
+    if (!added) {
+      throw cause;
+    }
+
+    // The form may have been edited since the attempt that went through.
+    if (
+      added.name !== item.name ||
+      added.unit !== item.unit ||
+      added.quantity !== item.quantity ||
+      added.targetQuantity !== item.targetQuantity
+    ) {
+      throw new ApiError(
+        `An earlier try already added ${added.name}. Close this form to see it.`,
+        409,
+        "item_exists",
+      );
     }
   }
 }

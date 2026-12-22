@@ -1,7 +1,15 @@
 import type { InventoryItem } from "./types";
 
-/** An item waiting to be counted. `before` is the pantry's count before anyone answered. */
-export type Card = { item: InventoryItem; before: number; note: string | null };
+/**
+ * An item waiting to be counted. `before` is the pantry's count before anyone answered,
+ * and `counted` says this check already saved a count that Back reopened.
+ */
+export type Card = {
+  item: InventoryItem;
+  before: number;
+  note: string | null;
+  counted: boolean;
+};
 
 export type Answer = Card & { after: number; outcome: "saving" | "saved" | "skipped" };
 
@@ -12,12 +20,12 @@ export type DeckAction =
   | { type: "answer"; quantity: number }
   | { type: "skip" }
   | { type: "back" }
-  | { type: "saved"; itemId: string }
+  | { type: "saved"; item: InventoryItem }
   | { type: "returned"; item: InventoryItem; note: string };
 
 export function deckOf(items: InventoryItem[]): Deck {
   return {
-    cards: items.map((item) => ({ item, before: item.quantity, note: null })),
+    cards: items.map((item) => ({ item, before: item.quantity, note: null, counted: false })),
     answers: [],
   };
 }
@@ -44,7 +52,15 @@ export function deckReducer(deck: Deck, action: DeckAction): Deck {
       return card
         ? {
             cards: rest,
-            answers: [...deck.answers, { ...card, after: card.item.quantity, outcome: "skipped" }],
+            answers: [
+              ...deck.answers,
+              {
+                ...card,
+                after: card.item.quantity,
+                // Leaving a reopened card keeps the count it already saved.
+                outcome: card.counted ? "saved" : "skipped",
+              },
+            ],
           }
         : deck;
 
@@ -55,10 +71,10 @@ export function deckReducer(deck: Deck, action: DeckAction): Deck {
         return deck;
       }
 
-      const { item, before, after } = last;
+      const { item, before, outcome } = last;
 
       return {
-        cards: [{ item: { ...item, quantity: after }, before, note: null }, ...deck.cards],
+        cards: [{ item, before, note: null, counted: outcome === "saved" }, ...deck.cards],
         answers: deck.answers.slice(0, -1),
       };
     }
@@ -67,7 +83,9 @@ export function deckReducer(deck: Deck, action: DeckAction): Deck {
       return {
         ...deck,
         answers: deck.answers.map((answer) =>
-          answer.item.id === action.itemId ? { ...answer, outcome: "saved" } : answer,
+          answer.item.id === action.item.id
+            ? { ...answer, item: action.item, outcome: "saved" }
+            : answer,
         ),
       };
 
@@ -82,7 +100,12 @@ export function deckReducer(deck: Deck, action: DeckAction): Deck {
       return {
         cards: [
           ...deck.cards,
-          { item: action.item, before: action.item.quantity, note: action.note },
+          {
+            item: action.item,
+            before: action.item.quantity,
+            note: action.note,
+            counted: false,
+          },
         ],
         answers: deck.answers.filter((other) => other !== answer),
       };

@@ -204,7 +204,7 @@ test("shows stock changed elsewhere when the tab becomes visible again", async (
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("3");
 });
 
-test("checks counts on the shelf, survives a scan in between, and adds what is missing", async ({
+test("checks counts on the shelf, survives a change in between, and adds what is missing", async ({
   app,
   screen,
   browser,
@@ -251,8 +251,9 @@ test("checks counts on the shelf, survives a scan in between, and adds what is m
   await app.open("/");
   await screen.getByRole("button", "Check 2 counts").tap();
 
-  // The station records a scan after the coffee card appeared, so its count is stale.
+  // Stock changes after the coffee card appeared, as a station scan would change it.
   await expect(screen.getByRole("heading", "Coffee beans")).toBeVisible();
+  await expect(browser.locator(".check-confirm")).toBeFocused();
 
   const scanned = await browser.evaluate(async () => {
     const response = await fetch("/api/items/itm-coffee/adjust", {
@@ -265,20 +266,27 @@ test("checks counts on the shelf, survives a scan in between, and adds what is m
   });
 
   expect(scanned).toBe(200);
-  await screen.getByRole("button", "Count is right").tap();
+  await screen.getByRole("button", "Count is right 1 bag").tap();
 
   await expect(screen.getByRole("heading", "Rolled oats")).toBeVisible();
   await screen.getByRole("button", "One fewer canister").tap();
-  await screen.getByRole("button", "Save 1").tap();
+  await screen.getByRole("button", "Save 1 canister").tap();
 
   await expect(screen.getByRole("heading", "Coffee beans")).toBeVisible();
   await expect(browser.locator(".check-context")).toHaveText("Changed while you were counting");
   await expect(screen.getByLabel("Coffee beans on hand")).toHaveValue("2");
-  await screen.getByRole("button", "Count is right").tap();
+  await screen.getByRole("button", "Count is right 2 bag").tap();
 
   await expect(screen.getByRole("heading", "2 items checked")).toBeVisible();
+  await expect(browser.locator(".check-done h2")).toBeFocused();
   await expect(browser.locator(".check-context")).toContainText("1 count corrected.");
   await screen.getByRole("button", "Found something that isn't listed? Add it").tap();
+
+  // The Worker adds the item, but its response never arrives.
+  await browser.route("**/api/items", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
 
   const name = `Flour ${Date.now()}`;
   await screen.getByLabel("Item name").fill(name);

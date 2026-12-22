@@ -1164,6 +1164,10 @@ label {
   overflow-wrap: anywhere;
 }
 
+.check-done h2:focus {
+  outline: none;
+}
+
 .check-context {
   margin-top: 11px;
   color: var(--ink-soft);
