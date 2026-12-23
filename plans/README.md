@@ -17,14 +17,13 @@ leverage. Plan 001 was then picked to ship in the same PR as this backlog (see
 | [001](001-explain-shopping-queue-lines.md)          | Every shopping-queue line explains why it is there and when its count was last confirmed | P1       | M      | —          | DONE (this PR)                                    |
 | [002](002-reuse-event-id-after-uncertain-adjust.md) | A dashboard +/- retried after a timeout or 5xx can never apply twice                     | P1       | S      | —          | DONE (this PR)                                    |
 | [003](003-firmware-hold-outbox-on-auth-failure.md)  | The station keeps queued scans when the Worker rejects its credentials                   | P2       | S      | —          | DONE (this PR; firmware build checked in CI only) |
-| [004](004-retire-pinned-prefix-ci-jobs.md)          | CI stops re-running new tests against the 8f229d0 source snapshot                        | P2       | S      | —          | TODO                                              |
+| [004](004-retire-pinned-prefix-ci-jobs.md)          | CI stops re-running new tests against the 8f229d0 source snapshot                        | P2       | S      | —          | DONE                                              |
 | [005](005-mcp-and-scope-contract-tests.md)          | MCP write tools and token scopes are pinned by tests; empty link patches are rejected    | P2       | S      | —          | DONE                                              |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
 ## Dependency notes
 
-- 004 should land before any plan that **adds** e2e cases. The `audited-base` CI leg asserts exactly 5 e2e test cases (`.github/workflows/ci.yml:118`). Plans 001 and 002 deliberately add Vitest coverage only.
 - 002 is independent of 001. 001's new "Count is right" command posts an absolute, compare-and-set correction, which is already safe to retry, so it does not need 002's event-ID reuse.
 
 ## Vetted findings (ordered by leverage)
