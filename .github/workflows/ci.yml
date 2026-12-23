@@ -91,7 +91,7 @@ jobs:
           pnpm db:seed:local
       - run: pnpm exec e2e run
       - name: Upload browser failure evidence
-        if: ${{ !cancelled() }}
+        if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: pantry-e2e

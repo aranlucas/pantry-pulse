@@ -1,3 +1,4 @@
+import { runAction } from "./run-action";
 import { AlertCircle } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { z } from "zod";
@@ -58,7 +59,7 @@ export function AddItemDrawer({ onClose, onSave }: AddItemDrawerProps): ReactNod
       busy={busy}
       onClose={onClose}
     >
-      <form className="link-form" onSubmit={(event) => void submit(event)}>
+      <form className="link-form" onSubmit={(event) => runAction(submit(event))}>
         <div className="field-group">
           <label htmlFor="new-name">Item name</label>
           <input

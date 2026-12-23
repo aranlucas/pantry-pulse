@@ -1,3 +1,4 @@
+import { runAction } from "./run-action";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { errorMessage } from "./format";
 import { formFromItem, nullableInteger, quantityCorrection } from "./link-form";
@@ -82,7 +83,7 @@ export function LinkItemEditor({ items, onClose, onSave }: EditorProps): ReactNo
       onFormChange={(field, value) =>
         setDraft((current) => ({ ...current, form: { ...current.form, [field]: value } }))
       }
-      onSubmit={(event) => void submit(event)}
+      onSubmit={(event) => runAction(submit(event))}
     />
   );
 }

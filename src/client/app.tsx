@@ -1,3 +1,4 @@
+import { runAction } from "./run-action";
 import { PackageOpen } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { use, useRef, useState } from "react";
@@ -64,13 +65,15 @@ export function App({ restored }: AppProps): ReactNode {
       <OpenPantry
         initialSnapshot={session.snapshot}
         isCurrent={() => active.current}
-        onLock={(error) => void lock(error)}
+        onLock={(error) => runAction(lock(error))}
       />
     );
   }
 
   if (session.phase === "locked") {
-    return <AccessGate error={session.error ?? null} onSubmit={(event) => void unlock(event)} />;
+    return (
+      <AccessGate error={session.error ?? null} onSubmit={(event) => runAction(unlock(event))} />
+    );
   }
 
   return <LoadingPantry label="Updating session" />;

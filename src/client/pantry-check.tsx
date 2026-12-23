@@ -1,3 +1,4 @@
+import { runAction } from "./run-action";
 import { Minus, Plus, Undo2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
@@ -233,7 +234,7 @@ export function PantryCheck({
         <CheckCard
           key={card.item.id}
           card={card}
-          onAnswer={(quantity) => void answer(card.item, quantity)}
+          onAnswer={(quantity) => runAction(answer(card.item, quantity))}
           onSkip={() => dispatch({ type: "skip" })}
         />
       ) : finished ? (
