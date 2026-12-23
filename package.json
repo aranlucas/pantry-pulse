@@ -6,7 +6,7 @@
   "scripts": {
     "build": "cf build",
     "cf-typegen": "cf workers types",
-    "check": "pnpm cf-typegen && pnpm format:check && pnpm lint && tsc --project tsconfig.json && cf deploy --dry-run",
+    "check": "pnpm cf-typegen && pnpm format:check && pnpm lint && tsc --project tsconfig.json && cf deploy --dry-run && pnpm test && pnpm test:e2e",
     "db:migrate:local": "cf d1 migrations apply 8bfb84c2-9c88-42f0-84d4-e3987d8d2284 --local --persist-to .cloudflare/state",
     "db:migrate:remote": "cf d1 migrations apply 8bfb84c2-9c88-42f0-84d4-e3987d8d2284",
     "db:seed:local": "cf d1 raw 8bfb84c2-9c88-42f0-84d4-e3987d8d2284 --local --persist-to .cloudflare/state --sql \"$(cat scripts/seed.sql)\"",
@@ -17,6 +17,7 @@
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "test": "vitest run",
+    "test:e2e": "e2e run",
     "test:watch": "vitest",
     "typecheck": "pnpm cf-typegen && tsc --project tsconfig.json",
     "prepare": "husky"

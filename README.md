@@ -112,27 +112,21 @@ for firmware work.
 
 ```bash
 pnpm check
-pnpm test
 ```
 
-`pnpm check` generates Worker types, then runs formatting, linting, type checking, and `cf deploy --dry-run`,
-which builds the application and validates the upload without sending it.
-`pnpm test` runs the `client` (Node) and `worker` (Workers runtime) Vitest
-projects. The generated Worker declarations live in the ignored
-`.cloudflare/types/`.
+`pnpm check` generates Worker types, then runs formatting, linting, type checking,
+`cf deploy --dry-run` (builds the application and validates the upload without
+sending it), `pnpm test` and `pnpm test:e2e`. `pnpm test` runs the `client` (Node)
+and `worker` (Workers runtime) Vitest projects. The generated Worker declarations
+live in the ignored `.cloudflare/types/`.
 
-Run the Chromium suite in a disposable checkout with the example credentials
-and its own local D1 database. On a fresh Linux installation, first run
-`pnpm exec e2e-web install chromium --with-deps` to provision system libraries.
-On the hosted Ubuntu image, `e2e` downloads the pinned Chromium headless shell
-when it prepares the test run.
-
-```bash
-cp e2e/fixture.vars .dev.vars
-pnpm db:migrate:local
-pnpm db:seed:local
-pnpm exec e2e run
-```
+`pnpm test:e2e` runs the Chromium suite. It is safe in a working checkout: the app
+reads `e2e/.dev.vars.e2e` (dummy values, not `.dev.vars`) and a throwaway D1 database
+in `.cloudflare/e2e-state`, which the `pantryDb` service in `e2e/pantry-db.ts` deletes,
+migrates and seeds before each run. It never touches `.dev.vars` or `.cloudflare/state`.
+On a fresh Linux installation, first run `pnpm exec e2e-web install chromium --with-deps`
+to provision system libraries. On the hosted Ubuntu image, `e2e` downloads the pinned
+Chromium headless shell when it prepares the test run.
 
 To deploy, run `pnpm cf deploy`; it builds the Worker and dashboard into `.cloudflare/output/` and uploads them. `pnpm build` runs only the build step. Use `pnpm cf deploy`, not `pnpm deploy`, which is pnpm's built-in workspace command.
 

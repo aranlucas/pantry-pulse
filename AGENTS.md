@@ -25,3 +25,9 @@ Before hand-writing general-purpose code, use a well-maintained library: activel
 - Protect contracts, not incidental internal structure.
 - Distinguish temporary development scaffolding from checks worth maintaining.
 - Never delete or weaken a failing test just to make the suite pass.
+
+## Local verification
+
+Run `pnpm check` before opening a PR. It generates Worker types, then runs format check, oxlint, `tsc`, `cf deploy --dry-run`, `pnpm test` (Vitest, `client` and `worker` projects) and `pnpm test:e2e` (headless Chromium). About 35 seconds on a warm machine (macOS, Node 26). It needs no secrets: e2e uses `e2e/.dev.vars.e2e` and `.cloudflare/e2e-state`, never `.dev.vars` or `.cloudflare/state`.
+
+Not covered: the ESP32 firmware build (`cd firmware/esp32-rfid && cp config.example.h config.h && pio run`, needs PlatformIO), flashing, RFID hardware, real OAuth, and any remote Cloudflare resource.

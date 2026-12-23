@@ -1,7 +1,9 @@
-import type { E2EConfig } from "e2e";
+import { defineConfig } from "e2e";
 import { web } from "@e2e-dev/web";
+import { pantryDb } from "./e2e/pantry-db.ts";
 
-export default {
+export default defineConfig({
+  services: { pantryDb },
   targets: [
     {
       name: "chromium",
@@ -21,4 +23,4 @@ export default {
   retries: 0,
   reporters: ["list", "junit"],
   trace: "retain-on-failure",
-} satisfies E2EConfig;
+});
