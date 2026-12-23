@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "@aranlucas/oxforge": "0.3.4",
-    "@cloudflare/vite-plugin": "2.2.2",
+    "@cloudflare/vite-plugin": "2.2.3",
     "@cloudflare/vitest-plugin": "1.13.2",
     "@e2e-dev/web": "0.17.2",
     "@types/node": "26.6.12",
