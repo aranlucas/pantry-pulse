@@ -1,3 +1,4 @@
+import { runAction } from "./run-action";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { countStatus } from "../shared/count-status";
@@ -103,7 +104,7 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
   });
 
   useEffect(() => {
-    const onVisible = () => void refreshWhenVisible();
+    const onVisible = () => runAction(refreshWhenVisible());
     document.addEventListener("visibilitychange", onVisible);
 
     return () => document.removeEventListener("visibilitychange", onVisible);
@@ -288,15 +289,15 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
         refreshing={refreshing}
         notice={notice}
         error={error}
-        onAdjust={(item, delta) => void adjust(item, delta)}
-        onConfirmCount={(item) => void confirm(item)}
+        onAdjust={(item, delta) => runAction(adjust(item, delta))}
+        onConfirmCount={(item) => runAction(confirm(item))}
         checkCount={unchecked.length}
         onCheck={() => setPanel({ type: "check", items: unchecked })}
         onAdd={() => setPanel({ type: "add" })}
         onLink={() => setPanel({ type: "link" })}
         onLock={() => onLock()}
         onNavigate={navigate}
-        onRetry={() => void refresh()}
+        onRetry={() => runAction(refresh())}
         onToggle={(id) => setExpandedItemId((current) => (current === id ? null : id))}
       />
       {panel?.type === "link" ? (
@@ -310,10 +311,10 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
           items={panel.items}
           queueCount={snapshot.shoppingQueue.length}
           onSave={trackCheck}
-          onFinish={() => void reload()}
-          onClose={() => void leaveCheck()}
-          onAddItem={() => void leaveCheck({ type: "add" })}
-          onShowQueue={() => void showQueue()}
+          onFinish={() => runAction(reload())}
+          onClose={() => runAction(leaveCheck())}
+          onAddItem={() => runAction(leaveCheck({ type: "add" }))}
+          onShowQueue={() => runAction(showQueue())}
         />
       ) : null}
     </>

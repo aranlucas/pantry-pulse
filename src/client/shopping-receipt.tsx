@@ -1,3 +1,4 @@
+import { runAction } from "./run-action";
 import { Check, CircleCheck, Copy, Package, ShoppingCart } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -120,7 +121,7 @@ export function ShoppingReceipt({
         </span>
         <span>{items.length ? "Bring this list along" : "Pantry is on target"}</span>
       </div>
-      <button className="receipt-copy-button" type="button" onClick={() => void copyList()}>
+      <button className="receipt-copy-button" type="button" onClick={() => runAction(copyList())}>
         {copied ? (
           <Check size={17} strokeWidth={2} aria-hidden="true" />
         ) : (
