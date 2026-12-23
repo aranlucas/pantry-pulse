@@ -663,6 +663,22 @@ label {
   white-space: nowrap;
 }
 
+.activity-undo {
+  margin-inline-start: 10px;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  background: none;
+  color: var(--charcoal);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.activity-undo:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .empty-state {
   display: grid;
   justify-items: center;

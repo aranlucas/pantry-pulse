@@ -4,9 +4,17 @@ import type { ReactNode } from "react";
 import { formatActivitySource, formatDate, formatRfidUid } from "./format";
 import type { ActivityEvent } from "./types";
 
-type ActivitySectionProps = { events: ActivityEvent[] };
+type ActivitySectionProps = {
+  events: ActivityEvent[];
+  disabled?: boolean;
+  onUndo?: (event: ActivityEvent) => void;
+};
 
-export function ActivitySection({ events }: ActivitySectionProps): ReactNode {
+export function ActivitySection({
+  events,
+  disabled = false,
+  onUndo,
+}: ActivitySectionProps): ReactNode {
   return (
     <section className="activity-section" aria-label="Recent scans" id="activity-view">
       <div className="activity-heading">
@@ -49,7 +57,20 @@ export function ActivitySection({ events }: ActivitySectionProps): ReactNode {
                         : formatRfidUid(event.rfidUid)}
                     </small>
                   </td>
-                  <td className="activity-source">{formatActivitySource(event.source)}</td>
+                  <td className="activity-source">
+                    {formatActivitySource(event.source)}
+                    {event.undoable && onUndo ? (
+                      <button
+                        className="activity-undo"
+                        type="button"
+                        disabled={disabled}
+                        aria-label={`Undo ${consumed ? "use" : "restock"} of ${event.itemName}`}
+                        onClick={() => onUndo(event)}
+                      >
+                        Undo
+                      </button>
+                    ) : null}
+                  </td>
                   <td className="activity-time">
                     <time dateTime={happenedAt}>{formatDate(happenedAt)}</time>
                   </td>

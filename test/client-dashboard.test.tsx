@@ -73,6 +73,7 @@ const snapshot: PantrySnapshot = {
       createdAt: "2026-09-17T00:00:00.000Z",
       occurredAt: null,
       alreadyCounted: false,
+      undoable: false,
     },
   ],
 };
@@ -89,6 +90,7 @@ function renderQueueView(): string {
       error={null}
       onAdjust={() => {}}
       onConfirmCount={() => {}}
+      onUndo={() => {}}
       checkCount={1}
       onCheck={() => {}}
       onAdd={() => {}}
@@ -154,6 +156,22 @@ it("shows when a late scan happened and that the count already included it", () 
 
   expect(html).toContain(`dateTime="${occurredAt}"`);
   expect(html).toContain("Already in your count");
+});
+
+it("offers Undo only on the scan the Worker marks undoable", () => {
+  const original = snapshot.recentActivity[0];
+
+  if (!original) {
+    throw new Error("Missing activity fixture");
+  }
+
+  const render = (undoable: boolean) =>
+    renderToStaticMarkup(
+      <ActivitySection events={[{ ...original, undoable }]} onUndo={() => {}} />,
+    );
+
+  expect(render(true)).toContain(">Undo</button>");
+  expect(render(false)).not.toContain("Undo");
 });
 
 function renderReceipt(item: ShoppingItem, pendingItemId: string | null = null): string {

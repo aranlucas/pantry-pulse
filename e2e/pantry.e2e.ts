@@ -297,3 +297,60 @@ test("checks counts on the shelf, survives a change in between, and adds what is
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("2");
   await expect(browser.locator(".shopping-pane")).toContainText("Rolled oats");
 });
+
+// The dummy DEVICE_TOKEN in e2e/.dev.vars.e2e.
+const stationToken = "replace-with-a-different-long-random-device-token";
+
+test("undo a mistaken station scan once, and a replayed scan does not subtract again", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in").tap();
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
+
+  // Station traffic: link the tag, then consume one bag.
+  const statuses = await browser.evaluate(async (token) => {
+    const link = await fetch("/api/items/itm-coffee/link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rfidUid: "A1B2C3D4" }),
+    });
+
+    const scan = await fetch("/api/device/scans", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ eventId: "evt-e2e-mistake", tagUid: "A1B2C3D4", mode: "consume" }),
+    });
+
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    return [link.status, scan.status];
+  }, stationToken);
+
+  expect(statuses).toEqual([200, 201]);
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("0");
+
+  await screen.getByRole("button", "Undo use of Coffee beans").tap();
+  await expect(browser.locator(".notice-success")).toContainText("Coffee beans scan undone");
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
+  await expect(screen.getByRole("button", "Undo use of Coffee beans")).not.toBeVisible();
+
+  // The station reconnects and uploads the same scan again.
+  const replay = await browser.evaluate(async (token) => {
+    const response = await fetch("/api/device/scans", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ eventId: "evt-e2e-mistake", tagUid: "A1B2C3D4", mode: "consume" }),
+    });
+
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    return response.status;
+  }, stationToken);
+
+  expect(replay).toBe(200);
+  await app.open("/");
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
+});

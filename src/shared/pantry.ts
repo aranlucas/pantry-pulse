@@ -67,6 +67,8 @@ export const pantrySnapshotSchema = z.object({
       occurredAt: z.string().nullable(),
       /** A later count already included this change, so it did not move stock. */
       alreadyCounted: z.boolean(),
+      /** The newest station scan, which can still be undone once. */
+      undoable: z.boolean(),
     }),
   ),
 });

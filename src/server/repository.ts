@@ -81,7 +81,10 @@ type RetentionReport = { removed: number; tombstoneCount: number };
 
 type CountRow = { count: number };
 
-type ActivityRow = Omit<InventoryActivity, "alreadyCounted"> & { alreadyCounted: number };
+type ActivityRow = Omit<InventoryActivity, "alreadyCounted" | "undoable"> & {
+  alreadyCounted: number;
+  undoable: number;
+};
 
 type LatestChangeRow = ShoppingNeedChange & { itemId: string };
 
@@ -323,6 +326,109 @@ export async function applyScan(
   return commitAdjustment(db, input);
 }
 
+type IdRow = { id: string };
+
+type ScanRow = {
+  id: string;
+  itemId: string;
+  source: InventorySource;
+  revertsEventId: string | null;
+};
+
+/**
+ * Undo the newest station scan, once. Repeating the request returns the original undo.
+ * A scan a count already covers, or one that is no longer the newest, is refused.
+ */
+export async function undoScan(db: D1Database, scanId: string): Promise<AdjustmentResult> {
+  const lookup = await db.batch([
+    db
+      .prepare(
+        `SELECT id, item_id AS itemId, source, reverts_event_id AS revertsEventId
+         FROM inventory_events WHERE id = ?`,
+      )
+      .bind(scanId),
+    db.prepare("SELECT id FROM inventory_events WHERE reverts_event_id = ?").bind(scanId),
+  ]);
+
+  // SAFETY: The first statement projects exactly ScanRow.
+  const scan = batchResult(lookup, 0).results[0] as ScanRow | undefined;
+  // SAFETY: The second statement projects exactly IdRow.
+  const earlier = batchResult(lookup, 1).results[0] as IdRow | undefined;
+
+  if (!scan) {
+    throw new PantryError("That scan is no longer in the journal", 404, "scan_not_found");
+  }
+
+  if (scan.source !== "device" || scan.revertsEventId !== null) {
+    throw new PantryError("Only a station scan can be undone", 409, "scan_not_undoable");
+  }
+
+  const reversalId = earlier?.id ?? `evt-${crypto.randomUUID()}`;
+  let results: D1Result[];
+
+  try {
+    results = await db.batch([
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO inventory_events
+            (id, item_id, delta, source, reason, reverts_event_id)
+           SELECT ?1, item_id, -delta, 'admin', 'Undo station scan', id
+           FROM inventory_events
+           WHERE id = ?2 AND ${undoableScan("inventory_events")}`,
+        )
+        .bind(reversalId, scanId),
+      db
+        .prepare(
+          `UPDATE items
+           SET quantity = quantity + (
+                 SELECT delta FROM inventory_events WHERE id = ?1 AND applied_at IS NULL
+               ),
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = ?2
+             AND EXISTS (SELECT 1 FROM inventory_events WHERE id = ?1 AND applied_at IS NULL)`,
+        )
+        .bind(reversalId, scan.itemId),
+      db
+        .prepare(
+          `UPDATE inventory_events
+           SET applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = ? AND applied_at IS NULL`,
+        )
+        .bind(reversalId),
+      itemStatement(db, "id", scan.itemId),
+      db.prepare("SELECT id FROM inventory_events WHERE reverts_event_id = ?").bind(scanId),
+    ]);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("CHECK constraint failed")) {
+      throw new PantryError(
+        "Undoing this scan would take stock below zero",
+        409,
+        "negative_inventory",
+      );
+    }
+
+    throw error;
+  }
+
+  const { item } = lookupFrom(results, 3, 4);
+  // SAFETY: The last statement projects exactly IdRow.
+  const reversal = batchResult(results, 4).results[0] as IdRow | undefined;
+
+  if (!item) {
+    throw new Error("Undone item could not be reloaded");
+  }
+
+  if (!reversal) {
+    throw new PantryError(
+      "Only the newest station scan can be undone, and not after a count has covered it",
+      409,
+      "scan_not_undoable",
+    );
+  }
+
+  return { item, eventId: reversal.id, idempotentReplay: changes(batchResult(results, 0)) === 0 };
+}
+
 /**
  * Patch supplied metadata only. A non-null quantity is an absolute correction:
  * compare against expectedQuantity (or the count read at command start for older
@@ -486,6 +592,27 @@ function itemsStatement(db: D1Database, scope: "all" | "low" = "all"): D1Prepare
   );
 }
 
+/**
+ * SQL condition: the station scan `events` is the one that can still be undone. It is
+ * the newest station scan, nothing has undone it, and no count has covered it since,
+ * so reversing its delta cannot double-correct stock.
+ */
+function undoableScan(events: string): string {
+  return `${events}.source = 'device'
+    AND ${events}.reverts_event_id IS NULL
+    AND ${events}.applied_at IS NOT NULL
+    AND ${events}.absorbed_by_count_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM inventory_events AS undone WHERE undone.reverts_event_id = ${events}.id)
+    AND NOT EXISTS (
+      SELECT 1 FROM inventory_events AS newer
+      WHERE newer.source = 'device'
+        AND newer.rowid != ${events}.rowid
+        AND (newer.created_at, newer.rowid) > (${events}.created_at, ${events}.rowid)
+    )
+    AND COALESCE((SELECT counted_at FROM items WHERE id = ${events}.item_id), '')
+        <= COALESCE(${events}.occurred_at, ${events}.created_at)`;
+}
+
 function activityStatement(db: D1Database, limit: number): D1PreparedStatement {
   return db
     .prepare(
@@ -500,7 +627,8 @@ function activityStatement(db: D1Database, limit: number): D1PreparedStatement {
          inventory_events.device_id AS deviceId,
          inventory_events.created_at AS createdAt,
          inventory_events.occurred_at AS occurredAt,
-         inventory_events.absorbed_by_count_at IS NOT NULL AS alreadyCounted
+         inventory_events.absorbed_by_count_at IS NOT NULL AS alreadyCounted,
+         (${undoableScan("inventory_events")}) AS undoable
        FROM inventory_events
        JOIN items ON items.id = inventory_events.item_id
        WHERE inventory_events.applied_at IS NOT NULL
@@ -511,7 +639,11 @@ function activityStatement(db: D1Database, limit: number): D1PreparedStatement {
 }
 
 function activityFrom(rows: ActivityRow[]): InventoryActivity[] {
-  return rows.map((row) => ({ ...row, alreadyCounted: row.alreadyCounted === 1 }));
+  return rows.map((row) => ({
+    ...row,
+    alreadyCounted: row.alreadyCounted === 1,
+    undoable: row.undoable === 1,
+  }));
 }
 
 function summarize(items: PantryItem[]): PantrySnapshot["summary"] {

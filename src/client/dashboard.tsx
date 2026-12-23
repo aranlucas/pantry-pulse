@@ -5,7 +5,7 @@ import { ActivitySection } from "./activity-section";
 import { AppHeader, MobileBottomNav, Spinner } from "./chrome";
 import { InventoryHeader, InventoryLedger } from "./inventory";
 import { ShoppingReceipt } from "./shopping-receipt";
-import type { InventoryItem, PantrySnapshot, ShoppingItem, View } from "./types";
+import type { ActivityEvent, InventoryItem, PantrySnapshot, ShoppingItem, View } from "./types";
 
 type DashboardProps = {
   checkCount: number;
@@ -18,6 +18,7 @@ type DashboardProps = {
   error: string | null;
   onAdjust: (item: InventoryItem, delta: number) => void;
   onConfirmCount: (item: ShoppingItem) => void;
+  onUndo: (event: ActivityEvent) => void;
   onCheck: () => void;
   onAdd: () => void;
   onLink: () => void;
@@ -38,6 +39,7 @@ export function Dashboard({
   error,
   onAdjust,
   onConfirmCount,
+  onUndo,
   onCheck,
   onAdd,
   onLink,
@@ -85,7 +87,11 @@ export function Dashboard({
               onToggle={onToggle}
             />
           </div>
-          <ActivitySection events={snapshot.recentActivity} />
+          <ActivitySection
+            events={snapshot.recentActivity}
+            disabled={pendingItemId !== null}
+            onUndo={onUndo}
+          />
         </section>
         <aside className="shopping-pane">
           <ShoppingReceipt
