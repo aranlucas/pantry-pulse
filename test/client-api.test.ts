@@ -57,6 +57,7 @@ const workerSnapshot = {
       createdAt: "2026-09-17T00:00:00.000Z",
       occurredAt: null,
       alreadyCounted: false,
+      undoable: false,
     },
     {
       eventId: "evt-restock",
@@ -70,6 +71,7 @@ const workerSnapshot = {
       createdAt: "2026-09-16T00:00:00.000Z",
       occurredAt: null,
       alreadyCounted: false,
+      undoable: false,
     },
   ],
 } as const;

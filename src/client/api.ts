@@ -188,6 +188,14 @@ export function createAdjuster(): Adjuster {
   };
 }
 
+/** Undo the newest station scan. Repeating the request returns the first undo instead of a second one. */
+export async function undoScan(eventId: string): Promise<void> {
+  await requestJson(`/api/events/${encodeURIComponent(eventId)}/undo`, ignoredResponse, {
+    method: "POST",
+    body: "{}",
+  });
+}
+
 export async function linkItem(itemId: string, input: LinkItemInput): Promise<void> {
   await requestJson(`/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
     method: "POST",

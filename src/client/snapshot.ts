@@ -84,6 +84,7 @@ const activityFields = z.object({
   createdAt: z.string().catch(() => new Date().toISOString()),
   occurredAt: nullableText,
   alreadyCounted: z.boolean().catch(false),
+  undoable: z.boolean().catch(false),
 });
 
 const activitySchema = activityFields.catch(() => activityFields.parse({}));

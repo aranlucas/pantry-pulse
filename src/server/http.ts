@@ -2,12 +2,20 @@ import { z } from "zod";
 
 import { dashboardAuth, hasDashboardSession } from "./dashboard-session";
 import { hasDeviceAccess } from "./auth";
-import { applyAdjustment, applyScan, createItem, getSnapshot, linkItem } from "./repository";
+import {
+  applyAdjustment,
+  applyScan,
+  createItem,
+  getSnapshot,
+  linkItem,
+  undoScan,
+} from "./repository";
 import {
   adjustInventorySchema,
   createItemSchema,
   dashboardLinkItemSchema,
   deviceScanSchema,
+  eventIdSchema,
   itemIdSchema,
 } from "./schemas";
 import { PantryError } from "./types";
@@ -139,6 +147,18 @@ function decodedItemId(encoded: string): string {
   }
 }
 
+function decodedEventId(encoded: string): string {
+  try {
+    return eventIdSchema.parse(decodeURIComponent(encoded));
+  } catch (error) {
+    if (error instanceof URIError) {
+      throw new PantryError("Event path is not valid URL encoding", 400, "invalid_path");
+    }
+
+    throw error;
+  }
+}
+
 async function route(request: Request, env: Cloudflare.Env): Promise<Response> {
   const url = new URL(request.url);
   const pathname = url.pathname.replace(/\/$/, "") || "/";
@@ -219,6 +239,14 @@ async function route(request: Request, env: Cloudflare.Env): Promise<Response> {
         source: "admin",
       }),
     );
+  }
+
+  const undoId = /^\/api\/events\/([^/]+)\/undo$/.exec(pathname)?.[1];
+
+  if (undoId !== undefined && request.method === "POST") {
+    const result = await undoScan(env.DB, decodedEventId(undoId));
+
+    return json(result, result.idempotentReplay ? 200 : 201);
   }
 
   const linkId = /^\/api\/items\/([^/]+)\/link$/.exec(pathname)?.[1];

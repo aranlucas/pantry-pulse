@@ -1,5 +1,6 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import { e2ePersistPath } from "./e2e/state.ts";
 import { fixtureProvider } from "./e2e/provider.ts";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
@@ -8,12 +9,15 @@ import { defineConfig } from "vitest/config";
 const clientTests = ["test/client-*.test.{ts,tsx}"];
 
 export default defineConfig(({ mode }) => ({
+  // e2e reads e2e/.dev.vars.e2e, never the developer's .dev.vars, and its own D1 state.
+  envDir: mode === "e2e" ? "e2e" : undefined,
   resolve: { tsconfigPaths: true },
   plugins: [
     mode === "e2e" && fixtureProvider(),
     react(),
     // Tests get the Worker runtime from cloudflareTest below, not the dev/build plugin.
-    !process.env.VITEST && cloudflare({ persistState: { path: ".cloudflare/state" } }),
+    !process.env.VITEST &&
+      cloudflare({ persistState: { path: mode === "e2e" ? e2ePersistPath : ".cloudflare/state" } }),
   ],
   server: {
     host: "127.0.0.1",

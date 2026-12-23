@@ -27,6 +27,8 @@ Add “last confirmed” and “why replenish” details to the existing shoppin
 
 **Shipped 2026-11-11.** Each queue line now shows its current count and target, its latest inventory change, and when its count was last confirmed. Counts not confirmed within 14 days are marked as needing a check. A **Count is right** action records a confirmation without changing stock. The same fields reach MCP snapshots and exports.
 
+**Undo shipped 2026-12-23.** The dashboard's recent scans offer **Undo** on the newest station scan. It can be undone once, and replaying the original scan never subtracts again. Still open: the visible unsynced-event state at the station.
+
 Remaining limits:
 
 - Station scans are relative and never confirm a total, so a station-only household sees "needs a check" until someone runs the pantry check on the dashboard (added 2026-12-22, for every item rather than only queued ones).

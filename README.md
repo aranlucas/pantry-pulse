@@ -19,6 +19,8 @@ A non-null `onHand` is an absolute stock correction. Send `expectedQuantity` wit
 
 Any non-null `onHand`, including one equal to the current count, also records `countedAt`: the last time someone stated the absolute count. An unchanged count updates `countedAt` only and adds no inventory event. Item creation records the initial count. Station scans and +/- adjustments are relative changes and never confirm a total. The shopping queue's **Count is right** button sends `{ "onHand": n, "expectedQuantity": n }`, so a count that changed since the page loaded gets the same `409 inventory_conflict`.
 
+`POST /api/events/:id/undo` (dashboard session) undoes the newest station scan once. It journals a compensating entry that names the scan (`reverts_event_id`, unique), so repeating the request returns the first undo with `200` instead of applying it twice, and the station replaying the original scan later is also a no-op. It answers `409 scan_not_undoable` for any older scan, a scan a count already includes, or a scan that was already undone, and `409 negative_inventory` if reversing a restock would leave less than zero. Migration `0006_undo_scan.sql` adds the column; apply it before deploying the Worker (`pnpm db:migrate:remote` is the owner's decision, not part of any check).
+
 ### Pantry check
 
 **Check counts** on the dashboard walks through every item whose count needs a check, not only the low ones: confirm the count, correct it, or skip it. Going back and leaving a saved count alone keeps it. Each answer is saved as it is tapped, with the same `{ "onHand", "expectedQuantity" }` guard. If a scan changed the count first, the item returns at the end with its new count. An item is shown as checked only after the Worker has saved it.
@@ -112,27 +114,21 @@ for firmware work.
 
 ```bash
 pnpm check
-pnpm test
 ```
 
-`pnpm check` generates Worker types, then runs formatting, linting, type checking, and `cf deploy --dry-run`,
-which builds the application and validates the upload without sending it.
-`pnpm test` runs the `client` (Node) and `worker` (Workers runtime) Vitest
-projects. The generated Worker declarations live in the ignored
-`.cloudflare/types/`.
+`pnpm check` generates Worker types, then runs formatting, linting, type checking,
+`cf deploy --dry-run` (builds the application and validates the upload without
+sending it), `pnpm test` and `pnpm test:e2e`. `pnpm test` runs the `client` (Node)
+and `worker` (Workers runtime) Vitest projects. The generated Worker declarations
+live in the ignored `.cloudflare/types/`.
 
-Run the Chromium suite in a disposable checkout with the example credentials
-and its own local D1 database. On a fresh Linux installation, first run
-`pnpm exec e2e-web install chromium --with-deps` to provision system libraries.
-On the hosted Ubuntu image, `e2e` downloads the pinned Chromium headless shell
-when it prepares the test run.
-
-```bash
-cp e2e/fixture.vars .dev.vars
-pnpm db:migrate:local
-pnpm db:seed:local
-pnpm exec e2e run
-```
+`pnpm test:e2e` runs the Chromium suite. It is safe in a working checkout: the app
+reads `e2e/.dev.vars.e2e` (dummy values, not `.dev.vars`) and a throwaway D1 database
+in `.cloudflare/e2e-state`, which the `pantryDb` service in `e2e/pantry-db.ts` deletes,
+migrates and seeds before each run. It never touches `.dev.vars` or `.cloudflare/state`.
+On a fresh Linux installation, first run `pnpm exec e2e-web install chromium --with-deps`
+to provision system libraries. On the hosted Ubuntu image, `e2e` downloads the pinned
+Chromium headless shell when it prepares the test run.
 
 To deploy, run `pnpm cf deploy`; it builds the Worker and dashboard into `.cloudflare/output/` and uploads them. `pnpm build` runs only the build step. Use `pnpm cf deploy`, not `pnpm deploy`, which is pnpm's built-in workspace command.
 

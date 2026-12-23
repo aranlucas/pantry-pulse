@@ -57,29 +57,32 @@ export const deviceScanSchema = z.object({
   ageIsMinimum: z.boolean().default(false),
 });
 
-export const linkItemSchema = z
-  .object({
-    rfidUid: z.union([rfidUidSchema, z.null()]).optional(),
-    catalogProvider: z.union([z.string().trim().min(1).max(40), z.null()]).optional(),
-    providerItemId: z.union([z.string().trim().min(1).max(160), z.null()]).optional(),
-  })
-  .refine((value) => Object.keys(value).length > 0, "At least one link field is required");
-
-export const dashboardLinkItemSchema = linkItemSchema.extend({
-  name: z.string().trim().min(1).max(120).optional(),
-  unit: z.union([z.string().trim().min(1).max(32), z.null()]).optional(),
-  expectedQuantity: z.number().int().min(0).max(100_000).optional(),
-  onHand: z.union([z.number().int().min(0).max(100_000), z.null()]).optional(),
-  target: z.union([z.number().int().min(0).max(100_000), z.null()]).optional(),
+const linkFieldsSchema = z.object({
+  rfidUid: z.union([rfidUidSchema, z.null()]).optional(),
+  catalogProvider: z.union([z.string().trim().min(1).max(40), z.null()]).optional(),
+  providerItemId: z.union([z.string().trim().min(1).max(160), z.null()]).optional(),
 });
+
+const emptyPatch = "At least one link field is required";
+
+// A lone `expectedQuantity` only guards a write; it is not a change.
+export const dashboardLinkItemSchema = linkFieldsSchema
+  .extend({
+    name: z.string().trim().min(1).max(120).optional(),
+    unit: z.union([z.string().trim().min(1).max(32), z.null()]).optional(),
+    expectedQuantity: z.number().int().min(0).max(100_000).optional(),
+    onHand: z.union([z.number().int().min(0).max(100_000), z.null()]).optional(),
+    target: z.union([z.number().int().min(0).max(100_000), z.null()]).optional(),
+  })
+  .refine(({ expectedQuantity: _guard, ...change }) => Object.keys(change).length > 0, emptyPatch);
 
 export const mcpAdjustSchema = adjustInventorySchema.extend({
   itemId: itemIdSchema,
 });
 
-export const mcpLinkSchema = linkItemSchema.extend({
-  itemId: itemIdSchema,
-});
+export const mcpLinkSchema = linkFieldsSchema
+  .extend({ itemId: itemIdSchema })
+  .refine(({ itemId: _item, ...change }) => Object.keys(change).length > 0, emptyPatch);
 
 export const shoppingExportSchema = z.object({
   format: z.enum(["markdown", "json"]).default("markdown"),

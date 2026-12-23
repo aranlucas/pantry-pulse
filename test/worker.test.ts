@@ -105,6 +105,17 @@ const jsonValueSchema = z.json();
 
 type JsonValue = z.infer<typeof jsonValueSchema>;
 
+function mcpAdjust(id: number): Promise<Response> {
+  return mcpRequest(
+    "tools/call",
+    {
+      name: "pantry_adjust",
+      arguments: { itemId: "itm-coffee", eventId: "evt-mcp-adjust", delta: 2 },
+    },
+    id,
+  );
+}
+
 async function mcpJson(response: Response): Promise<JsonValue> {
   if (response.headers.get("Content-Type")?.includes("application/json")) {
     return z.json().parse(await response.json());
@@ -181,6 +192,34 @@ async function latestActivity() {
   });
 
   return pantrySnapshotSchema.parse(await response.json()).recentActivity[0];
+}
+
+async function latestActivityList() {
+  const response = await SELF.fetch("https://example.test/api/snapshot", {
+    headers: authorization(dashboardSession),
+  });
+
+  return pantrySnapshotSchema.parse(await response.json()).recentActivity;
+}
+
+function consume(eventId: string): Promise<Response> {
+  return lateScan(eventId, { mode: "consume" });
+}
+
+function undo(eventId: string, token = dashboardSession): Promise<Response> {
+  return postJson(`/api/events/${eventId}/undo`, token, {});
+}
+
+async function reversals() {
+  return (
+    await env.DB.prepare(
+      "SELECT id, item_id, delta, source, reverts_event_id FROM inventory_events WHERE reverts_event_id IS NOT NULL",
+    ).all()
+  ).results;
+}
+
+async function undoableEventIds(): Promise<string[]> {
+  return (await latestActivityList()).filter((event) => event.undoable).map((e) => e.eventId);
 }
 
 async function querySnapshot(args: Partial<SnapshotQuery>, id: number) {
@@ -855,6 +894,67 @@ describe("Pantry Pulse Worker", () => {
     ).toMatchObject({ count: 0 });
   });
 
+  it("refuses an MCP link call that changes nothing", async () => {
+    const before = await getItem(env.DB, "itm-coffee");
+
+    const response = await mcpRequest(
+      "tools/call",
+      { name: "pantry_link_item", arguments: { itemId: "itm-coffee" } },
+      13,
+    );
+
+    const body = await mcpJson(response);
+
+    expect(body).toMatchObject({ result: { isError: true } });
+    expect(JSON.stringify(body)).toContain("At least one link field");
+    expect(await getItem(env.DB, "itm-coffee")).toEqual(before);
+  });
+
+  it.each([
+    ["no fields", {}],
+    ["only a count guard", { expectedQuantity: 1 }],
+  ])("refuses a dashboard link request with %s", async (_name, empty) => {
+    const before = await getItem(env.DB, "itm-coffee");
+    const response = await postJson("/api/items/itm-coffee/link", dashboardSession, empty);
+
+    expect(response.status).toBe(422);
+    expect(await getItem(env.DB, "itm-coffee")).toEqual(before);
+  });
+
+  it("applies an MCP adjustment once, journals it as mcp, and replays safely", async () => {
+    expect(await mcpJson(await mcpAdjust(20))).toMatchObject({
+      result: { structuredContent: { item: { quantity: 3 }, idempotentReplay: false } },
+    });
+    expect(await mcpJson(await mcpAdjust(21))).toMatchObject({
+      result: { structuredContent: { item: { quantity: 3 }, idempotentReplay: true } },
+    });
+    expect(
+      await env.DB.prepare("SELECT id, delta, source FROM inventory_events").all(),
+    ).toMatchObject({ results: [{ id: "evt-mcp-adjust", delta: 2, source: "mcp" }] });
+  });
+
+  it("reports an MCP adjustment below zero as a tool error and leaves stock alone", async () => {
+    const response = await mcpRequest(
+      "tools/call",
+      {
+        name: "pantry_adjust",
+        arguments: { itemId: "itm-coffee", eventId: "evt-mcp-below", delta: -2 },
+      },
+      22,
+    );
+
+    expect(await mcpJson(response)).toMatchObject({
+      result: {
+        isError: true,
+        content: [{ text: "Inventory cannot be adjusted below zero" }],
+      },
+    });
+    expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 1 });
+    expect(
+      await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
+    ).toMatchObject({ count: 0 });
+  });
+
   it("challenges MCP requests without credentials", async () => {
     const response = await SELF.fetch("https://example.test/mcp", {
       method: "POST",
@@ -1281,6 +1381,167 @@ describe("Pantry Pulse Worker", () => {
       });
 
       expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 2 });
+    });
+  });
+
+  describe("undoing the last station scan", () => {
+    // The seeded coffee has 1 bag, so a consume leaves 0 and its undo must restore 1.
+    it("puts the scanned amount back and journals one compensating entry", async () => {
+      expect((await consume("evt-undo-first")).status).toBe(201);
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 0 });
+
+      const response = await undo("evt-undo-first");
+
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({
+        idempotentReplay: false,
+        item: { quantity: 1 },
+      });
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 1 });
+      expect(await reversals()).toMatchObject([
+        { item_id: "itm-coffee", delta: 1, source: "admin", reverts_event_id: "evt-undo-first" },
+      ]);
+    });
+
+    it("applies a second undo of the same scan zero times, even when requests overlap", async () => {
+      await consume("evt-undo-twice");
+
+      const responses = await Promise.all([undo("evt-undo-twice"), undo("evt-undo-twice")]);
+
+      expect(responses.map((response) => response.status).toSorted((a, b) => a - b)).toEqual([
+        200, 201,
+      ]);
+
+      const again = await undo("evt-undo-twice");
+
+      expect(again.status).toBe(200);
+      expect(await again.json()).toMatchObject({ idempotentReplay: true, item: { quantity: 1 } });
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 1 });
+      expect(await reversals()).toHaveLength(1);
+    });
+
+    it("keeps an undone scan undone when the station replays it later", async () => {
+      await consume("evt-undo-replayed");
+      await undo("evt-undo-replayed");
+
+      const replay = await consume("evt-undo-replayed");
+
+      expect(replay.status).toBe(200);
+      expect(await replay.json()).toMatchObject({ idempotentReplay: true, item: { quantity: 1 } });
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 1 });
+      expect(
+        await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
+      ).toMatchObject({ count: 2 });
+    });
+
+    it("refuses a scan that a count already includes", async () => {
+      await countedHoursAgo(2, 3);
+      // Made three hours ago, before the count, so it never moved stock.
+      await lateScan("evt-undo-absorbed", { mode: "consume", ageMs: 3 * hour });
+
+      const response = await undo("evt-undo-absorbed");
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: "scan_not_undoable" } });
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 3 });
+      expect(await reversals()).toEqual([]);
+    });
+
+    it("refuses an undated consume that stock could not cover, since it was never subtracted", async () => {
+      await env.DB.prepare(
+        "UPDATE items SET quantity = 0, counted_at = NULL WHERE id = 'itm-coffee'",
+      ).run();
+
+      const scan = await lateScan("evt-undo-uncovered", {
+        mode: "consume",
+        ageMs: hour,
+        ageIsMinimum: true,
+      });
+
+      expect(scan.status).toBe(201);
+      expect(await latestActivity()).toMatchObject({ alreadyCounted: true, undoable: false });
+      expect((await undo("evt-undo-uncovered")).status).toBe(409);
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 0 });
+      expect(await reversals()).toEqual([]);
+    });
+
+    it("lets the database itself refuse a second undo row for one scan", async () => {
+      await consume("evt-undo-unique");
+      await undo("evt-undo-unique");
+
+      await expect(
+        env.DB.prepare(
+          `INSERT INTO inventory_events (id, item_id, delta, source, reverts_event_id)
+           VALUES ('evt-undo-duplicate', 'itm-coffee', 1, 'admin', 'evt-undo-unique')`,
+        ).run(),
+      ).rejects.toThrow(/UNIQUE/);
+    });
+
+    it("refuses a scan once a later count has covered it", async () => {
+      await consume("evt-undo-then-counted");
+
+      const recount = await postJson("/api/items/itm-coffee/link", dashboardSession, {
+        onHand: 5,
+        expectedQuantity: 0,
+      });
+
+      expect(recount.status).toBe(200);
+      expect((await undo("evt-undo-then-counted")).status).toBe(409);
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 5 });
+      expect(await reversals()).toEqual([]);
+    });
+
+    it("only undoes the newest scan, and never reaches back to an older one", async () => {
+      await env.DB.prepare("UPDATE items SET quantity = 3 WHERE id = 'itm-coffee'").run();
+      await consume("evt-undo-older");
+      await consume("evt-undo-newer");
+
+      expect((await undo("evt-undo-older")).status).toBe(409);
+      expect((await undo("evt-undo-newer")).status).toBe(201);
+      expect((await undo("evt-undo-older")).status).toBe(409);
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 2 });
+    });
+
+    it("refuses an undo that would take stock below zero, leaving everything as it was", async () => {
+      await lateScan("evt-undo-restock", { mode: "restock" });
+
+      const removed = await postJson("/api/items/itm-coffee/adjust", dashboardSession, {
+        eventId: "web-remove-both",
+        delta: -2,
+      });
+
+      expect(removed.status).toBe(200);
+
+      const response = await undo("evt-undo-restock");
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: "negative_inventory" } });
+      expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 0 });
+      expect(await reversals()).toEqual([]);
+    });
+
+    it("offers undo only on the newest scan, and not after it was undone", async () => {
+      await env.DB.prepare("UPDATE items SET quantity = 3 WHERE id = 'itm-coffee'").run();
+      await consume("evt-undo-offer-a");
+      await consume("evt-undo-offer-b");
+
+      expect(await undoableEventIds()).toEqual(["evt-undo-offer-b"]);
+      await undo("evt-undo-offer-b");
+      expect(await undoableEventIds()).toEqual([]);
+    });
+
+    it("answers unknown and non-scan events, and requires a dashboard session", async () => {
+      await postJson("/api/items/itm-coffee/adjust", dashboardSession, {
+        eventId: "web-not-a-scan",
+        delta: 1,
+      });
+      await consume("evt-undo-auth");
+
+      expect((await undo("evt-undo-missing")).status).toBe(404);
+      expect((await undo("web-not-a-scan")).status).toBe(409);
+      expect((await undo("evt-undo-auth", deviceToken)).status).toBe(401);
+      expect((await undo("evt-undo-auth", mcpWriteToken)).status).toBe(401);
+      expect(await reversals()).toEqual([]);
     });
   });
 

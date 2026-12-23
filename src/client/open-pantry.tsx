@@ -12,6 +12,7 @@ import {
   isUncertainWrite,
   linkItem,
   recordCount,
+  undoScan,
   type NewItem,
 } from "./api";
 import { saveCheckedCount, type CheckOutcome } from "./check-save";
@@ -20,7 +21,14 @@ import { errorMessage } from "./format";
 import { LinkItemEditor } from "./link-item-editor";
 import { scrollDashboardToView } from "./motion";
 import { PantryCheck } from "./pantry-check";
-import type { InventoryItem, LinkItemInput, PantrySnapshot, ShoppingItem, View } from "./types";
+import type {
+  ActivityEvent,
+  InventoryItem,
+  LinkItemInput,
+  PantrySnapshot,
+  ShoppingItem,
+  View,
+} from "./types";
 
 const uncertainWrite =
   "Pantry Pulse couldn't tell whether that was saved. Check the count and tap again if needed; a retry never applies twice.";
@@ -162,6 +170,16 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
     );
   }
 
+  function undo(event: ActivityEvent): Promise<void> {
+    return updateCount(
+      event.itemId,
+      () => undoScan(event.eventId),
+      `Last ${event.itemName} scan undone.`,
+      "The scan could not be undone.",
+      "The scan was undone, but the pantry could not refresh. Try again to refresh.",
+    );
+  }
+
   function confirm(item: ShoppingItem): Promise<void> {
     return updateCount(
       item.itemId,
@@ -291,6 +309,7 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
         error={error}
         onAdjust={(item, delta) => runAction(adjust(item, delta))}
         onConfirmCount={(item) => runAction(confirm(item))}
+        onUndo={(event) => runAction(undo(event))}
         checkCount={unchecked.length}
         onCheck={() => setPanel({ type: "check", items: unchecked })}
         onAdd={() => setPanel({ type: "add" })}
