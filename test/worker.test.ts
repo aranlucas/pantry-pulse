@@ -1316,6 +1316,31 @@ describe("Pantry Pulse Worker", () => {
     ]);
   });
 
+  it("exports only low stock in dashboard order, including items without changes", async () => {
+    await env.DB.prepare(
+      "INSERT INTO items (id, name, unit, quantity, target_quantity) VALUES ('itm-apple', 'apples', 'bag', 0, 1)",
+    ).run();
+
+    const scan = await postJson("/api/device/scans", deviceToken, {
+      eventId: "station-queue-export-01",
+      tagUid: "A1B2C3D4",
+      mode: "consume",
+    });
+
+    expect(scan.status).toBe(201);
+
+    const exported = await exportQueue("json", 43);
+    expect(exported.itemCount).toBe(2);
+    expect(JSON.parse(exported.text)).toMatchObject([
+      { itemId: "itm-apple", lastChange: null },
+      {
+        itemId: "itm-coffee",
+        quantityNeeded: 2,
+        lastChange: { delta: -1, source: "device" },
+      },
+    ]);
+  });
+
   it("exports queue reasons through MCP in both formats", async () => {
     expect(await exportQueue("markdown", 40)).toEqual({
       itemCount: 1,

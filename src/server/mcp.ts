@@ -3,7 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { itemSchema, type ShoppingNeed } from "../shared/pantry";
 import { countStatusSchema, inventorySourceSchema } from "../shared/pantry-enums";
-import { applyAdjustment, getInventory, getSnapshot, linkItem } from "./repository";
+import { applyAdjustment, getInventory, getShoppingQueue, linkItem } from "./repository";
 import {
   mcpAdjustSchema,
   mcpLinkSchema,
@@ -187,16 +187,16 @@ export function createPantryMcpServer(env: Cloudflare.Env, access: McpAccess): M
     },
     async ({ format }) => {
       try {
-        const snapshot = await getSnapshot(env.DB);
+        const shoppingQueue = await getShoppingQueue(env.DB);
 
         const text =
           format === "json"
-            ? JSON.stringify(snapshot.shoppingQueue)
-            : snapshot.shoppingQueue.length === 0
+            ? JSON.stringify(shoppingQueue)
+            : shoppingQueue.length === 0
               ? "Pantry is stocked."
-              : snapshot.shoppingQueue.map(markdownQueueLine).join("\n");
+              : shoppingQueue.map(markdownQueueLine).join("\n");
 
-        return result({ format, itemCount: snapshot.shoppingQueue.length, text });
+        return result({ format, itemCount: shoppingQueue.length, text });
       } catch (error) {
         return toolError(error);
       }

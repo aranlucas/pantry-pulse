@@ -473,10 +473,11 @@ export async function linkItem(
   return updated;
 }
 
-function itemsStatement(db: D1Database): D1PreparedStatement {
+function itemsStatement(db: D1Database, scope: "all" | "low" = "all"): D1PreparedStatement {
   return db.prepare(
     `SELECT ${itemColumns}
      FROM items
+     ${scope === "low" ? "WHERE quantity < target_quantity" : ""}
      ORDER BY
        CASE WHEN quantity < target_quantity THEN 0 ELSE 1 END,
        name COLLATE NOCASE,
@@ -548,12 +549,11 @@ export async function getInventory(
   };
 }
 
-export async function getSnapshot(db: D1Database): Promise<PantrySnapshot> {
+async function readQueue(db: D1Database, view: "dashboard" | "export") {
   const generatedAt = new Date();
 
   const queryResults = await db.batch<PantryItem | ActivityRow | LatestChangeRow>([
-    itemsStatement(db),
-    activityStatement(db, 30),
+    itemsStatement(db, view === "export" ? "low" : "all"),
     // The latest change that moved stock explains why each queued item is low.
     db.prepare(
       `SELECT
@@ -574,15 +574,14 @@ export async function getSnapshot(db: D1Database): Promise<PantrySnapshot> {
        )
        WHERE items.quantity < items.target_quantity`,
     ),
+    ...(view === "dashboard" ? [activityStatement(db, 30)] : []),
   ]);
 
   // SAFETY: D1 batch preserves statement order; the first SELECT uses itemColumns,
   // whose aliases and database columns exactly match PantryItem.
   const items = batchResult(queryResults, 0).results as PantryItem[];
-  // SAFETY: The second statement projects exactly ActivityRow's columns and aliases.
-  const recentActivity = activityFrom(batchResult(queryResults, 1).results as ActivityRow[]);
-  // SAFETY: The third SELECT projects exactly LatestChangeRow's columns and aliases.
-  const latestChanges = batchResult(queryResults, 2).results as LatestChangeRow[];
+  // SAFETY: The second SELECT projects exactly LatestChangeRow's columns and aliases.
+  const latestChanges = batchResult(queryResults, 1).results as LatestChangeRow[];
 
   const lastChangeByItem = new Map(
     latestChanges.map(({ itemId, ...change }) => [itemId, change] as const),
@@ -604,6 +603,20 @@ export async function getSnapshot(db: D1Database): Promise<PantrySnapshot> {
       countStatus: countStatus(item, generatedAt),
       lastChange: lastChangeByItem.get(item.id) ?? null,
     }));
+
+  // SAFETY: Only the dashboard requests a third statement, which projects ActivityRow.
+  const recentActivity =
+    view === "dashboard" ? activityFrom(batchResult(queryResults, 2).results as ActivityRow[]) : [];
+
+  return { generatedAt, items, shoppingQueue, recentActivity };
+}
+
+export async function getShoppingQueue(db: D1Database): Promise<ShoppingNeed[]> {
+  return (await readQueue(db, "export")).shoppingQueue;
+}
+
+export async function getSnapshot(db: D1Database): Promise<PantrySnapshot> {
+  const { generatedAt, items, shoppingQueue, recentActivity } = await readQueue(db, "dashboard");
 
   return {
     generatedAt: generatedAt.toISOString(),
