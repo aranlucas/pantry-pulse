@@ -105,6 +105,17 @@ const jsonValueSchema = z.json();
 
 type JsonValue = z.infer<typeof jsonValueSchema>;
 
+function mcpAdjust(id: number): Promise<Response> {
+  return mcpRequest(
+    "tools/call",
+    {
+      name: "pantry_adjust",
+      arguments: { itemId: "itm-coffee", eventId: "evt-mcp-adjust", delta: 2 },
+    },
+    id,
+  );
+}
+
 async function mcpJson(response: Response): Promise<JsonValue> {
   if (response.headers.get("Content-Type")?.includes("application/json")) {
     return z.json().parse(await response.json());
@@ -850,6 +861,67 @@ describe("Pantry Pulse Worker", () => {
         },
       },
     });
+    expect(
+      await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
+    ).toMatchObject({ count: 0 });
+  });
+
+  it("refuses an MCP link call that changes nothing", async () => {
+    const before = await getItem(env.DB, "itm-coffee");
+
+    const response = await mcpRequest(
+      "tools/call",
+      { name: "pantry_link_item", arguments: { itemId: "itm-coffee" } },
+      13,
+    );
+
+    const body = await mcpJson(response);
+
+    expect(body).toMatchObject({ result: { isError: true } });
+    expect(JSON.stringify(body)).toContain("At least one link field");
+    expect(await getItem(env.DB, "itm-coffee")).toEqual(before);
+  });
+
+  it.each([
+    ["no fields", {}],
+    ["only a count guard", { expectedQuantity: 1 }],
+  ])("refuses a dashboard link request with %s", async (_name, empty) => {
+    const before = await getItem(env.DB, "itm-coffee");
+    const response = await postJson("/api/items/itm-coffee/link", dashboardSession, empty);
+
+    expect(response.status).toBe(422);
+    expect(await getItem(env.DB, "itm-coffee")).toEqual(before);
+  });
+
+  it("applies an MCP adjustment once, journals it as mcp, and replays safely", async () => {
+    expect(await mcpJson(await mcpAdjust(20))).toMatchObject({
+      result: { structuredContent: { item: { quantity: 3 }, idempotentReplay: false } },
+    });
+    expect(await mcpJson(await mcpAdjust(21))).toMatchObject({
+      result: { structuredContent: { item: { quantity: 3 }, idempotentReplay: true } },
+    });
+    expect(
+      await env.DB.prepare("SELECT id, delta, source FROM inventory_events").all(),
+    ).toMatchObject({ results: [{ id: "evt-mcp-adjust", delta: 2, source: "mcp" }] });
+  });
+
+  it("reports an MCP adjustment below zero as a tool error and leaves stock alone", async () => {
+    const response = await mcpRequest(
+      "tools/call",
+      {
+        name: "pantry_adjust",
+        arguments: { itemId: "itm-coffee", eventId: "evt-mcp-below", delta: -2 },
+      },
+      22,
+    );
+
+    expect(await mcpJson(response)).toMatchObject({
+      result: {
+        isError: true,
+        content: [{ text: "Inventory cannot be adjusted below zero" }],
+      },
+    });
+    expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 1 });
     expect(
       await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
     ).toMatchObject({ count: 0 });
