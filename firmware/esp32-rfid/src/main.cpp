@@ -20,6 +20,7 @@ constexpr unsigned long kWifiRetryMs = 5000;
 constexpr unsigned long kDuplicateScanWindowMs = 2500;
 constexpr unsigned long kButtonDebounceMs = 45;
 constexpr unsigned long kHttpTimeoutMs = 8000;
+constexpr unsigned long kConnectionIdleMs = 30000;
 constexpr unsigned long kOutboxRetryMinMs = 1000;
 constexpr unsigned long kOutboxRetryMaxMs = 60000;
 constexpr size_t kMaxOutboxEvents = 24;
@@ -208,15 +209,24 @@ void addScanAge(JsonDocument& payload, JsonObjectConst event) {
 
 SendResult sendScan(JsonObjectConst event, const String& tag, const String& eventId, ScanMode selectedMode) {
   if (!endpointConfigured) return SendResult::Retry;
+
+  // Kept between scans: a TLS handshake costs far more than the request itself.
+  // HTTPClient's destructor closes the connection, so both objects must persist.
+  // Declared in this order so that `client` outlives `http`.
+  static WiFiClientSecure client;
+  static HTTPClient http;
+  static unsigned long lastResponseAt = 0;
+
   if (WiFi.status() != WL_CONNECTED) {
+    client.stop();
     Serial.println("Scan held: Wi-Fi is offline");
     return SendResult::Retry;
   }
 
-  WiFiClientSecure client;
-  client.setCACert(TLS_ROOT_CA);
+  // A router can silently forget an idle connection, and finding out costs a full timeout.
+  if (millis() - lastResponseAt >= kConnectionIdleMs) client.stop();
 
-  HTTPClient http;
+  client.setCACert(TLS_ROOT_CA);
   http.setTimeout(kHttpTimeoutMs);
   const String endpoint = String(WORKER_BASE_URL) + "/api/device/scans";
   if (!http.begin(client, endpoint)) {
@@ -237,6 +247,14 @@ SendResult sendScan(JsonObjectConst event, const String& tag, const String& even
   String requestBody;
   serializeJson(payload, requestBody);
   const int status = http.POST(requestBody);
+  if (status >= 200 && status < 300) {
+    // Read the whole body, or its tail would be taken for the next scan's response.
+    // HTTPClient closes the connection itself if this read fails.
+    http.getString();
+    lastResponseAt = millis();
+  } else {
+    client.stop();
+  }
   http.end();
 
   if (status >= 200 && status < 300) {
