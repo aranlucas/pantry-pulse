@@ -25,7 +25,7 @@ Run `pnpm check` for all checks. On a fresh Linux installation, first run `pnpm 
 
 ## Sign-in and assistant access
 
-In [Auth operator](https://auth.aranlucas.workers.dev/account/operator), create a confidential web client per environment with authorization code, PKCE, `client_secret_basic`, and scopes `openid profile email`. The redirect is `<origin>/api/auth/callback/sidequest`, where the origin is `https://pantry-pulse.localhost` or `https://pantry-pulse.aranlucas.workers.dev`. Set these in `.dev.vars` and as secrets on the deployed Worker:
+In [Auth operator](https://auth.aranlucas.workers.dev/account/operator), create a confidential web client per environment with authorization code, PKCE, `client_secret_basic`, and scopes `openid profile email`. The redirect is `<origin>/api/auth/callback/sidequest`, where the origin is `https://pantry-pulse.localhost` or `https://pantry-pulse.aranlucas.workers.dev`. Set these in Infisical or `.env.local`, and as secrets on the deployed Worker:
 
 - `BETTER_AUTH_URL`: the origin, without a path or trailing slash.
 - `BETTER_AUTH_CLIENT_ID` and `BETTER_AUTH_CLIENT_SECRET`: from that environment's registration.
