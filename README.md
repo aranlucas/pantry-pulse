@@ -12,11 +12,12 @@ Requires Node.js 24.8 or newer and the pnpm version pinned in `package.json`.
 ```bash
 corepack enable
 pnpm install --frozen-lockfile
-cp .dev.vars.example .dev.vars   # replace the device token with a high-entropy value
 pnpm db:migrate:local
 pnpm db:seed:local
 pnpm dev
 ```
+
+`pnpm dev` checks [.env.schema](.env.schema) with [Varlock](https://varlock.dev) and gets the development secrets from the `/pantry-pulse` folder of our Infisical, using a login in the macOS Keychain. Infisical must be reachable to start. Without access, set `NO_INFISICAL=true` and supply the values in an ignored `.env.local`, or copy `.dev.vars.example` to `.dev.vars`, which replaces the Infisical values.
 
 Open `https://pantry-pulse.localhost`. The first run may ask for `sudo` so [Portless](https://github.com/vercel-labs/portless) can bind port 443 and trust a local certificate.
 
