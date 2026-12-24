@@ -2,7 +2,7 @@ import type { CountStatus, PantryItem } from "./pantry";
 
 /**
  * A stated on-hand count older than this needs a fresh check. Two weeks keeps
- * one weekly restock review of slack and matches the roadmap's pilot window.
+ * one weekly restock review of slack.
  */
 export const countCheckAfterDays = 14;
 

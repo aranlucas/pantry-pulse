@@ -31,32 +31,15 @@ pio run --target upload
 pio device monitor
 ```
 
+The HTTPS URL must match `WORKER_HOST`, and `TLS_ROOT_CA` must validate that
+hostname; a mismatch leaves scans queued locally. Keep `config.h` out of Git.
+
 ## Offline scans and recovery
 
-The HTTPS URL must match `WORKER_HOST`, and `TLS_ROOT_CA` must validate that
-hostname. A mismatch leaves scans queued locally. The bearer token is never
-logged; keep `config.h` out of Git.
-
-The station preserves up to 24 pending scans in NVS across Wi-Fi loss and
-reboots, reusing each event ID on retries. Network failures, HTTP 429, and server
-errors retry with backoff. Other HTTP failures are dropped so later scans can
-proceed; for an unlinked tag, link it in the dashboard and scan again.
-
-Each scan is sent with its age, so the Worker can tell whether a count made on the
-dashboard in the meantime already includes it. Ages come from the station's uptime
-and need no clock. After a reboot the station only knows that older scans happened
-before it started; if that is not enough to order a scan against the last count, the
-Worker applies the scan and marks the item as needing a check.
-
-HTTP 401 and 403 mean the Worker (or an edge policy) rejected the station's
-credentials, not the scan. The station keeps the whole queue, flashes five short
-pulses, and retries once a minute. After rotating `DEVICE_TOKEN`, reflash with the
-new token: a normal `pio run --target upload` leaves NVS in place, so the queue
-drains once the Worker accepts the token.
-
-A full outbox refuses new scans: restore connectivity, let it drain, then rescan
-items that were refused. Watch `pio device monitor` for queued, rejected, or
-dropped scans. A short duplicate-tag window protects against holding a card over
-the reader.
-
-CI builds the firmware but never flashes hardware.
+- The station keeps up to 24 pending scans across Wi-Fi loss and reboots. A full
+  queue refuses new scans: restore connectivity, let it drain, then rescan.
+- Network failures, HTTP 429, and server errors retry with backoff. Other HTTP
+  failures are dropped; for an unlinked tag, link it in the dashboard and scan again.
+- Five short pulses mean HTTP 401 or 403: the station's credentials were rejected.
+  It keeps the queue and retries once a minute. After rotating `DEVICE_TOKEN`,
+  reflash with a normal `pio run --target upload`, which preserves the queue.
