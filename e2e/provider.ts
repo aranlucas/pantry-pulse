@@ -72,6 +72,22 @@ export function fixtureProvider(): Plugin {
                 token_type: "Bearer",
               }),
             );
+          } else if (url.pathname === "/mcp-token") {
+            // An MCP access token for the local /mcp, for driving the tools by hand.
+            const accessToken = await new SignJWT({
+              client_id: "fixture",
+              scope: url.searchParams.get("scope") ?? "pantry:read pantry:write",
+            })
+              .setProtectedHeader({ alg: "RS256", typ: "at+jwt" })
+              .setSubject("fixture")
+              .setIssuer(issuer)
+              .setAudience(new URL("/mcp", issuer).href)
+              .setIssuedAt()
+              .setExpirationTime("1h")
+              .sign(keys.privateKey);
+
+            res.setHeader("Content-Type", "text/plain");
+            res.end(accessToken);
           } else if (url.pathname === "/jwks") {
             res.end(JSON.stringify({ keys: [await exportJWK(keys.publicKey)] }));
           } else {
