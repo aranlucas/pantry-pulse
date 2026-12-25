@@ -20,7 +20,7 @@ unset PORTLESS_PORT; export PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=0 PO
 portless() { [ -n "$PORTLESS_PORT" ] || { echo 'no proxy was started' >&2; return 1; }; node_modules/.bin/portless "$@"; }
 d1() { HOME="$RUN/home" node_modules/.bin/cf d1 "$@" --local --persist-to "$RUN/e2e/state"; }
 app() { exec env HOME="$RUN/home" E2E_DIR="$RUN/e2e" CLOUDFLARE_DEV_REGISTRY_PATH="$RUN/registry" node_modules/.bin/portless run --no-worktree --name $NAME node_modules/.bin/vite --mode e2e; }
-prepare() { HOME="$RUN/home" CI=1 pnpm install --frozen-lockfile && d1 migrations apply $DB && d1 raw $DB --sql "$(cat scripts/seed.sql)"; }
+prepare() { HOME="$RUN/home" CI=1 HUSKY=0 pnpm install --frozen-lockfile && d1 migrations apply $DB && d1 raw $DB --sql "$(cat scripts/seed.sql)"; }
 gone() { ! kill -0 "$1" 2> /dev/null; }
 up() { ! kill -0 "$APP" 2> /dev/null || curl -sf "$URL/health"; }
 launch() {
@@ -73,7 +73,7 @@ This works when the app has already died. It stops the server by its own process
 ```sh
 touch "$RUN/ready"; pw close
 for pid in "$APP" "$SERVER"; do [ -z "$pid" ] || ! kill "$pid" 2> /dev/null || until_ok gone "$pid"; done
-[ -z "$PORTLESS_PORT" ] || { portless list --json | jq -c .routes; portless proxy stop; }
+[ -z "$PORTLESS_PORT" ] || { portless list --json | jq -c .routes; [ -s "$PORTLESS_STATE_DIR/proxy.pid" ] && portless proxy stop; }
 [ -z "$PORTLESS_PORT" ] || lsof -nP -iTCP:"$PORTLESS_PORT${APP_PORT:+,$APP_PORT}" -sTCP:LISTEN || echo 'ports free'
 rm -rf "${RUN:?}"; git status --short; ls "$EVIDENCE" && echo "evidence: $EVIDENCE"
 ```
