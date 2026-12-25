@@ -12,7 +12,7 @@ description: Verify pantry-pulse by running the Worker and dashboard locally, th
 Run every block from the repository root, in one shell (zsh or bash). It needs Node 26, pnpm, `curl`, `jq`, `lsof`, `openssl`, `sqlite3` and Google Chrome. Each run has its own database, Worker registry, proxy, port and browser, so runs in separate checkouts can share a machine. Vite refuses a second server in one checkout. Packages install from an empty temporary home, so your own pnpm store stays untouched.
 
 ```sh
-RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; APP= SERVER= APP_PORT=; mkdir -p "$EVIDENCE" "$RUN/home" "$RUN/e2e"
+RUN=$(mktemp -d) && : > "$RUN/.verify-run" || RUN=; EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; APP= SERVER= APP_PORT=; mkdir -p "$EVIDENCE" "$RUN/home" "$RUN/e2e"
 NAME=verify.pantry-pulse; DB=8bfb84c2-9c88-42f0-84d4-e3987d8d2284
 free_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
 until_ok() { for _ in $(seq 90); do "$@" > /dev/null 2>&1 && return 0; sleep 1; done; echo "timed out: $*" >&2; return 1; }
@@ -75,7 +75,7 @@ touch "$RUN/ready"; pw close
 for pid in "$APP" "$SERVER"; do [ -z "$pid" ] || ! kill "$pid" 2> /dev/null || until_ok gone "$pid"; done
 [ -z "$PORTLESS_PORT" ] || { portless list --json | jq -c .routes; [ -s "$PORTLESS_STATE_DIR/proxy.pid" ] && portless proxy stop; }
 [ -z "$PORTLESS_PORT" ] || lsof -nP -iTCP:"$PORTLESS_PORT${APP_PORT:+,$APP_PORT}" -sTCP:LISTEN || echo 'ports free'
-rm -rf "${RUN:?}"; git status --short; ls "$EVIDENCE" && echo "evidence: $EVIDENCE"
+[ -f "${RUN:?}/.verify-run" ] && rm -rf "$RUN"; git status --short; ls "$EVIDENCE" && echo "evidence: $EVIDENCE"
 ```
 
 Expect `[]`, `ports free` and no new changes.
