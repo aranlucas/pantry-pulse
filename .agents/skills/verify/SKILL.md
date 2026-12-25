@@ -5,79 +5,81 @@ description: Verify pantry-pulse by running the Worker and dashboard locally, th
 
 # Verify pantry-pulse
 
-`pnpm check` covers the suites. This drives the running app in its `e2e` mode: dummy secrets from `e2e/.dev.vars.e2e`, a fixture sign-in provider at `/fixture`, and a throwaway D1 database. Run everything from the repository root in one shell.
+`pnpm check` covers the suites. This drives the running app in its `e2e` mode: dummy secrets from `e2e/.dev.vars.e2e`, a fixture sign-in provider at `/fixture`, and a throwaway D1 database. No real secrets. Do not use `pnpm dev` here: it loads them through Varlock.
 
 ## Launch
 
-Port 4173 must be free. It is part of the fixture issuer URL, so it cannot change and two runs (or `pnpm test:e2e`) cannot overlap.
+Run every block from the repository root, in one shell (zsh or bash). It needs Node 26, pnpm, `curl`, `jq`, `lsof`, `openssl`, `sqlite3` and Google Chrome. Each run has its own database, Worker registry, proxy, port and browser, so runs in separate checkouts can share a machine. Vite refuses a second server in one checkout.
 
 ```sh
-OUT=$(mktemp -d); STATE=.cloudflare/e2e-state; DB=8bfb84c2-9c88-42f0-84d4-e3987d8d2284
-rm -rf $STATE
-pnpm exec cf d1 migrations apply $DB --local --persist-to $STATE
-pnpm exec cf d1 raw $DB --local --persist-to $STATE --sql "$(cat scripts/seed.sql)"
-pnpm exec vite --mode e2e --port 4173 --strictPort > $OUT/vite.log 2>&1 & VITE=$!
-curl -s --retry 40 --retry-delay 1 --retry-connrefused http://127.0.0.1:4173/health
-AUTH="Authorization: Bearer $(curl -s http://127.0.0.1:4173/fixture/mcp-token)"
-READ="Authorization: Bearer $(curl -s 'http://127.0.0.1:4173/fixture/mcp-token?scope=pantry:read')"
-inspect() { npx -y @modelcontextprotocol/inspector@2.20.0 --cli --server-url http://127.0.0.1:4173/mcp --stored-auth-only --format json "$@"; }
-pw() { (cd $OUT && npx -y @playwright/cli@latest -s=pantry "$@"); }
+RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; APP= SERVER= APP_PORT=; mkdir -p "$EVIDENCE" "$RUN/home" "$RUN/e2e"
+NAME=verify.pantry-pulse; DB=8bfb84c2-9c88-42f0-84d4-e3987d8d2284
+free_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
+until_ok() { for _ in $(seq 90); do "$@" > /dev/null 2>&1 && return 0; sleep 1; done; echo "timed out: $*" >&2; return 1; }
+unset PORTLESS_PORT; export PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=0 PORTLESS_SYNC_HOSTS=0
+portless() { [ -n "$PORTLESS_PORT" ] || { echo 'no proxy was started' >&2; return 1; }; node_modules/.bin/portless "$@"; }
+d1() { HOME="$RUN/home" node_modules/.bin/cf d1 "$@" --local --persist-to "$RUN/e2e/state"; }
+app() { exec env HOME="$RUN/home" E2E_DIR="$RUN/e2e" CLOUDFLARE_DEV_REGISTRY_PATH="$RUN/registry" node_modules/.bin/portless run --no-worktree --name $NAME node_modules/.bin/vite --mode e2e; }
+prepare() { pnpm install --frozen-lockfile && d1 migrations apply $DB && d1 raw $DB --sql "$(cat scripts/seed.sql)"; }
+gone() { ! kill -0 "$1" 2> /dev/null; }
+up() { ! kill -0 "$APP" 2> /dev/null || curl -sf "$URL/health"; }
+launch() {
+  prepare > "$EVIDENCE/prepare.log" 2>&1 < /dev/null || { echo 'STOP: prepare failed' >&2; tail -20 "$EVIDENCE/prepare.log"; return 1; }
+  export PORTLESS_PORT=$(free_port)
+  URL=http://$NAME.localhost:$PORTLESS_PORT
+  sed "s#^BETTER_AUTH_URL=.*#BETTER_AUTH_URL=$URL#" e2e/.dev.vars.e2e > "$RUN/e2e/.dev.vars.e2e"
+  app > "$EVIDENCE/vite.log" 2>&1 < /dev/null & APP=$!
+  until_ok up && curl -sf "$URL/health" > /dev/null || { tail -20 "$EVIDENCE/vite.log"; return 1; }
+  APP_PORT=$(portless list --json | jq -r '.routes[0].port'); SERVER=$(lsof -t -nP -iTCP:"$APP_PORT" -sTCP:LISTEN)
+}
+launch && echo "serving $URL"
 ```
 
-Ready when `/health` returns `"status":"ok"`; it queries D1, so 503 means the migrations did not apply. A restarted server signs with a new key: fetch the tokens again.
+`/health` queries D1. The seed is seven items; coffee beans have one bag of two.
 
-## Drive the MCP tools
+## Doctor
+
+It changes nothing. It exits non-zero when any check fails, and `inspect`, `scan` and `pw` refuse to run until it has passed. Run it again whenever something looks wrong.
 
 ```sh
-inspect --method tools/list
-inspect --header "$AUTH" --method tools/list --strict
-inspect --header "$READ" --method tools/list
-inspect --header "$AUTH" --method tools/call --tool-name pantry_snapshot --tool-arg search=coffee
-inspect --header "$AUTH" --method tools/call --tool-name pantry_adjust --tool-args-json '{"itemId":"itm-coffee","delta":1,"eventId":"verify-0001"}'
+check() { local what=$1; shift; if "$@" > /dev/null 2>&1; then echo "ok    $what"; else echo "FAIL  $what"; BAD=1; fi; }
+route() { portless list --json | jq -e --arg host "$NAME.localhost" --argjson pid "$APP" '.routes[] | select(.hostname == $host and .pid == $pid)'; }
+listeners() { lsof -nP -iTCP:"$PORTLESS_PORT,$APP_PORT" -sTCP:LISTEN -Fn | grep '^n' | sort -u; }
+loopback() { [ "$(listeners | wc -l)" -ge 2 ] && ! listeners | grep -v -E '^n(127\.0\.0\.1|\[::1\]):'; }
+source_is() { curl -sf "$URL/@fs$PWD/package.json?raw" | grep -q pantry-pulse; }
+D1_FILE=$(find "$RUN/e2e/state" -name '*.sqlite' ! -name 'metadata*' | head -1); rows() { sqlite3 -readonly "$D1_FILE" "$1"; }
+migrated() { [ "$(rows 'SELECT count(*) FROM d1_migrations')" -eq "$(find migrations -name '*.sql' | wc -l)" ]; }
+closed() { [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/snapshot")" = 401 ]; }
+token() { curl -sf "$URL/fixture/mcp-token?scope=$1" | grep -E '^ey'; }
+doctor() { BAD=0; rm -f "$RUN/ready"; check 'app is running' kill -0 "$APP"; check 'proxy is ours' portless doctor; check 'route belongs to our process' route; check 'every server is on loopback' loopback; check 'it serves this checkout' source_is; check 'Worker and database answer' curl -sf "$URL/health"; check 'every migration ran' migrated; check 'signed-out API is closed' closed; check 'fixture sign-in issues tokens' token pantry:read; [ "$BAD" = 0 ] && touch "$RUN/ready"; }
+ready() { [ -f "$RUN/ready" ] || { echo 'refused: run doctor first' >&2; return 1; }; }
+pw() { ready && (cd "$EVIDENCE" && HOME="$RUN/home" npx -y @playwright/cli@0.1.27 -s="pantry-$PORTLESS_PORT" "$@"); }
+quiet() { local out; out=$(pw "$@") || { echo "$out"; return 1; }; ! grep -A3 '^### Error' <<< "$out"; }
+doctor && pw open "$URL/" | head -1
 ```
 
-Expect in order: exit **3**; exit **0** with four tools; only `pantry_snapshot` and `shopping_queue_export`; one bag of coffee; `"quantity":2` with `"idempotentReplay":false`.
+## Drive
 
-Now try to break it. The first call must replay without adding stock; the other three must exit **5**.
+Follow the [feature map](features/README.md) in order. For a narrow change, drive the features it touches and their preconditions.
 
-```sh
-inspect --header "$AUTH" --method tools/call --tool-name pantry_adjust --tool-args-json '{"itemId":"itm-coffee","delta":1,"eventId":"verify-0001"}'
-inspect --header "$AUTH" --method tools/call --tool-name pantry_adjust --tool-args-json '{"itemId":"itm-coffee","delta":5,"eventId":"verify-0001"}'
-inspect --header "$AUTH" --method tools/call --tool-name pantry_adjust --tool-args-json '{"itemId":"itm-coffee","delta":-9,"eventId":"verify-0002"}'
-inspect --header "$READ" --method tools/call --tool-name pantry_adjust --tool-args-json '{"itemId":"itm-coffee","delta":1,"eventId":"verify-0003"}'
-```
+## Evidence
 
-## Drive a station scan and the dashboard
-
-Link a tag, scan it as the RFID station would, then undo the scan in the browser.
-
-```sh
-inspect --header "$AUTH" --method tools/call --tool-name pantry_link_item --tool-args-json '{"itemId":"itm-coffee","rfidUid":"A1B2C3D4"}'
-scan() { curl -s -w '\n%{http_code}\n' -H "Authorization: Bearer $1" -H 'content-type: application/json' -d '{"eventId":"evt-verify-1","tagUid":"A1B2C3D4","mode":"consume"}' http://127.0.0.1:4173/api/device/scans; }
-DEVICE=$(sed -n 's/^DEVICE_TOKEN=//p' e2e/.dev.vars.e2e)
-scan wrong-token
-scan $DEVICE
-pw open http://127.0.0.1:4173/
-pw click "getByRole('button', { name: 'Sign in' })"
-pw click "getByRole('button', { name: 'Undo use of Coffee beans' })"
-pw eval "document.querySelector('.notice-success').textContent"
-scan $DEVICE
-pw reload
-pw eval "document.querySelector('#item-controls-itm-coffee output').textContent"
-pw screenshot --filename=dashboard.png
-pw console
-```
-
-Expect 401, then 201; the notice "Last Coffee beans scan undone."; 200 for the replayed scan; and stock still `2`. Look at `$OUT/dashboard.png`. `pw snapshot` lists every control by role and name.
-
-More cases worth trying: a scan of an unlinked tag, a scan with `ageMs` older than the last count (stock must not move), an edit from a stale tab (`409 inventory_conflict`), and the page at 390 px wide (`pw resize 390 844`).
+`$EVIDENCE` holds the logs and screenshots, outside the repository. Open every screenshot. Check the stock and the journal with `rows` too, not only the page.
 
 ## Clean up
 
+This works when the app has already died. It stops the server by its own process ID too, because the server outlives a killed Portless wrapper.
+
 ```sh
-pw close; kill $VITE; rm -rf $STATE
+touch "$RUN/ready"; pw close
+for pid in "$APP" "$SERVER"; do [ -z "$pid" ] || ! kill "$pid" 2> /dev/null || until_ok gone "$pid"; done
+portless list --json | jq -c .routes; portless proxy stop
+[ -z "$PORTLESS_PORT" ] || lsof -nP -iTCP:"$PORTLESS_PORT${APP_PORT:+,$APP_PORT}" -sTCP:LISTEN || echo 'ports free'
+rm -rf "${RUN:?}"; git status --short; ls "$EVIDENCE" && echo "evidence: $EVIDENCE"
 ```
+
+Expect `[]`, `ports free` and no new changes.
 
 ## Report
 
-Give each command, its exit code and the output that proves the change. If launch failed, quote `$OUT/vite.log`. State that sign-in was the fixture provider. Real OAuth, ESP32 hardware and remote D1 stay unverified; the deployed `/mcp` changes the real household pantry, so write to it only with the user's go-ahead.
+Give each command, its exit code and the output that proves the change. If launch failed, quote `prepare.log` or `vite.log`. State that sign-in was the fixture provider. Real OAuth, ESP32 hardware and remote D1 stay unverified; the deployed `/mcp` changes the real household pantry, so write to it only with the user's go-ahead.
