@@ -9,7 +9,7 @@ description: Verify pantry-pulse by running the Worker and dashboard locally, th
 
 ## Launch
 
-Run every block from the repository root, in one shell (zsh or bash). It needs Node 26, pnpm, `curl`, `jq`, `lsof`, `openssl`, `sqlite3` and Google Chrome. Each run has its own database, Worker registry, proxy, port and browser, so runs in separate checkouts can share a machine. Vite refuses a second server in one checkout.
+Run every block from the repository root, in one shell (zsh or bash). It needs Node 26, pnpm, `curl`, `jq`, `lsof`, `openssl`, `sqlite3` and Google Chrome. Each run has its own database, Worker registry, proxy, port and browser, so runs in separate checkouts can share a machine. Vite refuses a second server in one checkout. Packages install from an empty temporary home, so your own pnpm store stays untouched.
 
 ```sh
 RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; APP= SERVER= APP_PORT=; mkdir -p "$EVIDENCE" "$RUN/home" "$RUN/e2e"
@@ -20,7 +20,7 @@ unset PORTLESS_PORT; export PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=0 PO
 portless() { [ -n "$PORTLESS_PORT" ] || { echo 'no proxy was started' >&2; return 1; }; node_modules/.bin/portless "$@"; }
 d1() { HOME="$RUN/home" node_modules/.bin/cf d1 "$@" --local --persist-to "$RUN/e2e/state"; }
 app() { exec env HOME="$RUN/home" E2E_DIR="$RUN/e2e" CLOUDFLARE_DEV_REGISTRY_PATH="$RUN/registry" node_modules/.bin/portless run --no-worktree --name $NAME node_modules/.bin/vite --mode e2e; }
-prepare() { pnpm install --frozen-lockfile && d1 migrations apply $DB && d1 raw $DB --sql "$(cat scripts/seed.sql)"; }
+prepare() { HOME="$RUN/home" CI=1 pnpm install --frozen-lockfile && d1 migrations apply $DB && d1 raw $DB --sql "$(cat scripts/seed.sql)"; }
 gone() { ! kill -0 "$1" 2> /dev/null; }
 up() { ! kill -0 "$APP" 2> /dev/null || curl -sf "$URL/health"; }
 launch() {
