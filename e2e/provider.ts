@@ -3,8 +3,7 @@
 import { text } from "node:stream/consumers";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import type { Plugin } from "vite";
-
-const issuer = "http://127.0.0.1:4173/fixture";
+import { e2eOrigin, fixtureIssuer as issuer } from "./state.ts";
 
 export function fixtureProvider(): Plugin {
   return {
@@ -18,7 +17,7 @@ export function fixtureProvider(): Plugin {
           res.setHeader("Content-Type", "application/json");
 
           if (url.pathname === "/authorize") {
-            const target = new URL("/api/auth/callback/sidequest", issuer);
+            const target = new URL("/api/auth/callback/sidequest", e2eOrigin);
             target.searchParams.set("state", url.searchParams.get("state") ?? "");
             target.searchParams.set("code", url.searchParams.get("nonce") ?? "");
             res.writeHead(302, { Location: target.href });
@@ -81,7 +80,7 @@ export function fixtureProvider(): Plugin {
               .setProtectedHeader({ alg: "RS256", typ: "at+jwt" })
               .setSubject("fixture")
               .setIssuer(issuer)
-              .setAudience(new URL("/mcp", issuer).href)
+              .setAudience(new URL("/mcp", e2eOrigin).href)
               .setIssuedAt()
               .setExpirationTime("1h")
               .sign(keys.privateKey);

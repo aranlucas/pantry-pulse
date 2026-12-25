@@ -9,7 +9,7 @@ const scopes = ["openid", "profile", "email"];
 const browserTest = import.meta.env.DEV && import.meta.env.MODE === "e2e";
 
 export const issuer = browserTest
-  ? "http://127.0.0.1:4173/fixture"
+  ? import.meta.env.FIXTURE_ISSUER
   : "https://auth.aranlucas.workers.dev/api/auth";
 
 const identity = z.object({
