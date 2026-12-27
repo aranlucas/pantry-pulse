@@ -3,7 +3,9 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/aranlucas/pantry-pulse/ci.yml?branch=main&label=CI)](https://github.com/aranlucas/pantry-pulse/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Pantry Pulse is a private household RFID pantry station with a React dashboard, Cloudflare Worker, D1 inventory, and guarded MCP access. It is designed for one household rather than a hosted multi-tenant service.
+Scan RFID tags at the pantry to keep a household inventory and shopping list up to date. A React dashboard and an MCP interface share a private Cloudflare Worker backed by D1.
+
+![A pantry shelf with labeled jars, grocery packages and a small tag reader.](docs/images/cover.jpg)
 
 ## Local development
 
@@ -25,7 +27,7 @@ Run `pnpm check` for all checks. On a fresh Linux installation, first run `pnpm 
 
 ## Sign-in and assistant access
 
-In [Auth operator](https://auth.aranlucas.workers.dev/account/operator), create a confidential web client per environment with authorization code, PKCE, `client_secret_basic`, and scopes `openid profile email`. The redirect is `<origin>/api/auth/callback/sidequest`, where the origin is `https://pantry-pulse.localhost` or `https://pantry-pulse.aranlucas.workers.dev`. Set these in Infisical or `.env.local`, and as secrets on the deployed Worker:
+In [Auth operator](https://auth.lucasarango.space/account/operator), create a confidential web client per environment with authorization code, PKCE, `client_secret_basic`, and scopes `openid profile email`. The redirect is `<origin>/api/auth/callback/sidequest`, where the origin is `https://pantry-pulse.localhost` or `https://pantry-pulse.aranlucas.workers.dev`. Set these in Infisical or `.env.local`, and as secrets on the deployed Worker:
 
 - `BETTER_AUTH_URL`: the origin, without a path or trailing slash.
 - `BETTER_AUTH_CLIENT_ID` and `BETTER_AUTH_CLIENT_SECRET`: from that environment's registration.
