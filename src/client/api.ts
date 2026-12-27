@@ -94,11 +94,7 @@ async function requestJson<T>(
 }
 
 function createEventId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return `web-${crypto.randomUUID()}`;
-  }
-
-  return `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `web-${crypto.randomUUID()}`;
 }
 
 export async function signIn() {

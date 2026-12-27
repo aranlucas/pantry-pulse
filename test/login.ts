@@ -10,11 +10,9 @@ const callback = origin + "/api/auth/callback/sidequest";
 
 export const config = {
   ...env,
-  DB: env.DB,
   BETTER_AUTH_URL: origin,
   BETTER_AUTH_CLIENT_ID: "pantry",
   BETTER_AUTH_CLIENT_SECRET: "fixture",
-  BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
   DASHBOARD_ADMIN_SUBS: "other, operator",
 };
 

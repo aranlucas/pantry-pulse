@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { parseAccessTokenAuthorization } from "better-auth/oauth2";
 
 const encoder = new TextEncoder();
 
@@ -12,17 +13,11 @@ async function secureEqual(candidate: string, expected: string): Promise<boolean
 }
 
 function bearerToken(request: Request): string | null {
-  const authorization = request.headers.get("Authorization");
+  const authorization = parseAccessTokenAuthorization(request.headers.get("Authorization"));
 
-  if (!authorization) {
-    return null;
-  }
-
-  const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
-
-  const token = match?.[1]?.trim();
-
-  return token === undefined || token === "" ? null : token;
+  return authorization?.scheme === "Bearer" && authorization.token !== ""
+    ? authorization.token
+    : null;
 }
 
 export async function hasDeviceAccess(request: Request, env: Cloudflare.Env): Promise<boolean> {

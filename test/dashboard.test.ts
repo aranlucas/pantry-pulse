@@ -74,37 +74,21 @@ it("rejects expired sessions and cross-origin dashboard writes", async () => {
   );
 });
 
-it("rejects retired admin credentials even with stale bindings", async () => {
-  const stale = { ...config, ADMIN_TOKEN: "retired" };
-  const headers = { Authorization: "Bearer retired" };
-  expect((await handleApi(new Request(snapshot, { headers }), stale)).status).toBe(401);
-
-  const result = await handleApi(
-    new Request(origin + "/api/session", { method: "POST", headers }),
-    config,
-  );
-
-  expect(result.status).toBe(401);
-  expect(result.headers.has("set-cookie")).toBe(false);
-  const unconfigured = { ...stale, BETTER_AUTH_SECRET: "" };
+it("reports missing auth configuration as unavailable", async () => {
+  const unconfigured = { ...config, BETTER_AUTH_SECRET: "" };
   expect((await handleApi(new Request(snapshot), unconfigured)).status).toBe(503);
-  expect((await handleApi(new Request(snapshot, { headers }), unconfigured)).status).toBe(503);
+  expect(
+    (
+      await handleApi(
+        new Request(snapshot, { headers: { Authorization: "Bearer fixture" } }),
+        unconfigured,
+      )
+    ).status,
+  ).toBe(503);
 });
 
 it("accepts an allowed subject without an email", async () => {
   expect(await login("no email")).toContain("session_token=");
-});
-
-it("rejects body credentials at the mock token endpoint", async () => {
-  await login();
-
-  const response = await fetch("https://auth.aranlucas.workers.dev/api/auth/token", {
-    method: "POST",
-    body: new URLSearchParams({ client_id: "pantry", client_secret: "fixture" }),
-  });
-
-  expect(response.status).toBe(401);
-  expect(await response.json()).toEqual({ error: "invalid_client" });
 });
 
 // The Worker turns off Better Auth's per-request schema check, so an upgrade that

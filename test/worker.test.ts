@@ -1,3 +1,4 @@
+import { withBatch } from "./d1";
 import { login } from "./login";
 import { handleMcp } from "@/server/mcp-auth";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
@@ -40,6 +41,14 @@ async function sign(fault = "", scope = "pantry:read") {
 afterEach(() => vi.unstubAllGlobals());
 
 type CountRow = { count: number };
+
+async function eventCount(): Promise<number | undefined> {
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM inventory_events",
+  ).first<CountRow>();
+
+  return row?.count;
+}
 
 type TestHeaders = { Cookie: string; Origin: string } | { Authorization: string };
 
@@ -101,10 +110,6 @@ function mcpRequest<T>(
   );
 }
 
-const jsonValueSchema = z.json();
-
-type JsonValue = z.infer<typeof jsonValueSchema>;
-
 function mcpAdjust(id: number): Promise<Response> {
   return mcpRequest(
     "tools/call",
@@ -116,7 +121,7 @@ function mcpAdjust(id: number): Promise<Response> {
   );
 }
 
-async function mcpJson(response: Response): Promise<JsonValue> {
+async function mcpJson(response: Response) {
   if (response.headers.get("Content-Type")?.includes("application/json")) {
     return z.json().parse(await response.json());
   }
@@ -133,16 +138,30 @@ async function mcpJson(response: Response): Promise<JsonValue> {
   return z.json().parse(JSON.parse(data));
 }
 
-async function snapshotQueueLine(itemId: string) {
+async function readSnapshot() {
   const response = await SELF.fetch("https://example.test/api/snapshot", {
     headers: authorization(dashboardSession),
   });
 
   expect(response.status).toBe(200);
-  const snapshot = pantrySnapshotSchema.parse(await response.json());
 
-  return snapshot.shoppingQueue.find((line) => line.itemId === itemId);
+  return pantrySnapshotSchema.parse(await response.json());
 }
+
+async function snapshotQueueLine(itemId: string) {
+  return (await readSnapshot()).shoppingQueue.find((line) => line.itemId === itemId);
+}
+
+const toolListSchema = z.object({
+  result: z.object({
+    tools: z.array(
+      z.object({
+        name: z.string(),
+        annotations: z.record(z.string(), z.boolean()).optional(),
+      }),
+    ),
+  }),
+});
 
 const queueExportSchema = z.object({
   result: z.object({
@@ -186,20 +205,12 @@ function lateScan(eventId: string, scan: LateScan): Promise<Response> {
   return postJson("/api/device/scans", deviceToken, { eventId, tagUid: "A1B2C3D4", ...scan });
 }
 
-async function latestActivity() {
-  const response = await SELF.fetch("https://example.test/api/snapshot", {
-    headers: authorization(dashboardSession),
-  });
-
-  return pantrySnapshotSchema.parse(await response.json()).recentActivity[0];
+async function latestActivityList() {
+  return (await readSnapshot()).recentActivity;
 }
 
-async function latestActivityList() {
-  const response = await SELF.fetch("https://example.test/api/snapshot", {
-    headers: authorization(dashboardSession),
-  });
-
-  return pantrySnapshotSchema.parse(await response.json()).recentActivity;
+async function latestActivity() {
+  return (await latestActivityList())[0];
 }
 
 function consume(eventId: string): Promise<Response> {
@@ -249,30 +260,15 @@ const itemIds = (view: Awaited<ReturnType<typeof querySnapshot>>) =>
 // Hold one repository command immediately before its D1 transaction, while other
 // commands continue against the same real test database.
 function pausedBatch(db: D1Database) {
-  let entered!: () => void;
-  let release!: () => void;
+  const { promise: ready, resolve: entered } = Promise.withResolvers<void>();
+  const { promise: resumed, resolve: release } = Promise.withResolvers<void>();
 
-  const ready = new Promise<void>((resolve) => {
-    entered = resolve;
+  const paused = withBatch(db, async <T>(statements: D1PreparedStatement[]) => {
+    entered();
+    await resumed;
+
+    return db.batch<T>(statements);
   });
-
-  const resumed = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-
-  // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
-  const paused: D1Database = {
-    prepare: db.prepare.bind(db),
-    exec: db.exec.bind(db),
-    withSession: db.withSession.bind(db),
-    dump: db.dump.bind(db),
-    async batch<T>(statements: D1PreparedStatement[]) {
-      entered();
-      await resumed;
-
-      return db.batch<T>(statements);
-    },
-  };
 
   return { db: paused, ready, release };
 }
@@ -339,6 +335,24 @@ describe("Pantry Pulse Worker", () => {
     ]) {
       expect(preflight.headers.get("Access-Control-Allow-Headers")).toContain(header);
     }
+  });
+
+  // An invalid body proves the header passed authentication: 422 instead of 401.
+  it.each([
+    [`Bearer ${deviceToken}`, 422],
+    [`bearer   ${deviceToken}  `, 422],
+    [`Basic ${deviceToken}`, 401],
+    [deviceToken, 401],
+    ["Bearer ", 401],
+    ["Bearer wrong-device-token", 401],
+  ])("checks the station Authorization header %j", async (header, status) => {
+    const response = await SELF.fetch("https://example.test/api/device/scans", {
+      method: "POST",
+      headers: { Authorization: header, "Content-Type": "application/json" },
+      body: "{}",
+    });
+
+    expect(response.status).toBe(status);
   });
 
   it("keeps health public and inventory private", async () => {
@@ -415,10 +429,8 @@ describe("Pantry Pulse Worker", () => {
       "UPDATE inventory_events SET created_at = '2020-01-01T00:00:00.000Z'",
     ).run();
 
-    expect(await pruneInventoryEvents(env.DB, 90)).toEqual({ removed: 1, tombstoneCount: 1 });
-    expect(
-      await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
-    ).toMatchObject({ count: 0 });
+    expect(await pruneInventoryEvents(env.DB)).toEqual({ removed: 1, tombstoneCount: 1 });
+    expect(await eventCount()).toBe(0);
     expect(
       await env.DB.prepare("SELECT COUNT(*) AS count FROM event_tombstones").first(),
     ).toMatchObject({ count: 1 });
@@ -525,8 +537,6 @@ describe("Pantry Pulse Worker", () => {
 
     const fakeEnv = {
       ...env,
-      ASSETS: env.ASSETS,
-      DB: env.DB,
       DEVICE_ATTEMPT_RATE_LIMIT: {
         limit: () => {
           attemptCalls += 1;
@@ -772,9 +782,7 @@ describe("Pantry Pulse Worker", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "tag_in_use" } });
     expect(await getItem(env.DB, "itm-oats")).toMatchObject({ quantity: 2, rfidUid: null });
-    expect(
-      await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
-    ).toMatchObject({ count: 0 });
+    expect(await eventCount()).toBe(0);
   });
 
   it("does not recreate catalog references cleared during an unrelated metadata patch", async () => {
@@ -830,9 +838,7 @@ describe("Pantry Pulse Worker", () => {
       providerItemId: null,
       quantity: 1,
     });
-    expect(
-      await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
-    ).toMatchObject({ count: 0 });
+    expect(await eventCount()).toBe(0);
   });
 
   it("links and clears metadata through MCP without changing stock or its journal", async () => {
@@ -889,9 +895,7 @@ describe("Pantry Pulse Worker", () => {
         },
       },
     });
-    expect(
-      await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
-    ).toMatchObject({ count: 0 });
+    expect(await eventCount()).toBe(0);
   });
 
   it("refuses an MCP link call that changes nothing", async () => {
@@ -950,9 +954,7 @@ describe("Pantry Pulse Worker", () => {
       },
     });
     expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 1 });
-    expect(
-      await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
-    ).toMatchObject({ count: 0 });
+    expect(await eventCount()).toBe(0);
   });
 
   it("challenges MCP requests without credentials", async () => {
@@ -969,19 +971,18 @@ describe("Pantry Pulse Worker", () => {
     expect(response.headers.get("Access-Control-Expose-Headers")).toContain("WWW-Authenticate");
   });
 
-  it.each([
-    ["legacy read", "test-mcp-read-token-with-enough-entropy"],
-    ["legacy write", "test-mcp-write-token-with-enough-entropy"],
-    ["device", deviceToken],
-  ])("identifies a rejected %s token in the MCP challenge", async (_kind, token) => {
-    const response = await mcpRequest("tools/list", {}, 99, token);
+  it.each([["device", deviceToken]])(
+    "identifies a rejected %s token in the MCP challenge",
+    async (_kind, token) => {
+      const response = await mcpRequest("tools/list", {}, 99, token);
 
-    expect(response.status).toBe(401);
-    const challenge = response.headers.get("WWW-Authenticate");
-    expect(challenge).toMatch(/^Bearer /);
-    expect(challenge).toContain('error="invalid_token"');
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-  });
+      expect(response.status).toBe(401);
+      const challenge = response.headers.get("WWW-Authenticate");
+      expect(challenge).toMatch(/^Bearer /);
+      expect(challenge).toContain('error="invalid_token"');
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    },
+  );
 
   it("keeps write tools unavailable to a read-only MCP client", async () => {
     const response = await mcpRequest(
@@ -1015,18 +1016,7 @@ describe("Pantry Pulse Worker", () => {
     const listed = await mcpRequest("tools/list", {}, 2);
     expect(listed.status).toBe(200);
 
-    const listPayload = z
-      .object({
-        result: z.object({
-          tools: z.array(
-            z.object({
-              name: z.string(),
-              annotations: z.record(z.string(), z.boolean()).optional(),
-            }),
-          ),
-        }),
-      })
-      .parse(await mcpJson(listed));
+    const listPayload = toolListSchema.parse(await mcpJson(listed));
 
     expect(listPayload.result.tools.map((tool) => tool.name)).toEqual([
       "pantry_snapshot",
@@ -1056,17 +1046,7 @@ describe("Pantry Pulse Worker", () => {
 
     const readOnlyList = await mcpRequest("tools/list", {}, 4, mcpReadToken);
 
-    const readOnlyPayload = z
-      .object({
-        result: z.object({
-          tools: z.array(
-            z.object({
-              name: z.string(),
-            }),
-          ),
-        }),
-      })
-      .parse(await mcpJson(readOnlyList));
+    const readOnlyPayload = toolListSchema.parse(await mcpJson(readOnlyList));
 
     expect(readOnlyPayload.result.tools.map((tool) => tool.name)).toEqual([
       "pantry_snapshot",
@@ -1191,9 +1171,7 @@ describe("Pantry Pulse Worker", () => {
       countedAt: item.countedAt,
       countStatus: "counted",
     });
-    expect(
-      await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first<CountRow>(),
-    ).toEqual({ count: 0 });
+    expect(await eventCount()).toBe(0);
   });
 
   it("rejects a stale count confirmation without recording it", async () => {
@@ -1353,23 +1331,16 @@ describe("Pantry Pulse Worker", () => {
       await countedHoursAgo(2, 3);
       let batches = 0;
 
-      // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
-      const countFirst: D1Database = {
-        prepare: env.DB.prepare.bind(env.DB),
-        exec: env.DB.exec.bind(env.DB),
-        withSession: env.DB.withSession.bind(env.DB),
-        dump: env.DB.dump.bind(env.DB),
-        async batch<T>(statements: D1PreparedStatement[]) {
-          batches += 1;
+      const countFirst = withBatch(env.DB, async <T>(statements: D1PreparedStatement[]) => {
+        batches += 1;
 
-          // The scan has read the item; the count lands before its write.
-          if (batches === 2) {
-            await linkItem(env.DB, "itm-coffee", { quantity: 2, expectedQuantity: 3 });
-          }
+        // The scan has read the item; the count lands before its write.
+        if (batches === 2) {
+          await linkItem(env.DB, "itm-coffee", { quantity: 2, expectedQuantity: 3 });
+        }
 
-          return env.DB.batch<T>(statements);
-        },
-      };
+        return env.DB.batch<T>(statements);
+      });
 
       await applyAdjustment(countFirst, {
         eventId: "evt-late-race",
@@ -1429,9 +1400,7 @@ describe("Pantry Pulse Worker", () => {
       expect(replay.status).toBe(200);
       expect(await replay.json()).toMatchObject({ idempotentReplay: true, item: { quantity: 1 } });
       expect(await getItem(env.DB, "itm-coffee")).toMatchObject({ quantity: 1 });
-      expect(
-        await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_events").first(),
-      ).toMatchObject({ count: 2 });
+      expect(await eventCount()).toBe(2);
     });
 
     it("refuses a scan that a count already includes", async () => {

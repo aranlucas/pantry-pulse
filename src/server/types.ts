@@ -1,14 +1,3 @@
-export type {
-  InventoryActivity,
-  InventorySource,
-  PantryItem,
-  PantrySnapshot,
-  ShoppingNeed,
-  ShoppingNeedChange,
-} from "../shared/pantry";
-
-export { countStatus } from "../shared/count-status";
-
 export type McpAccess = "read" | "write";
 
 export class PantryError extends Error {

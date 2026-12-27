@@ -3,7 +3,6 @@ dist/
 .pio/
 .env
 .env.*
-!.env.example
 !.env.schema
 .dev.vars
 .dev.vars.*

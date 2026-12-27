@@ -16,14 +16,12 @@ export const eventIdSchema = z
 
 export const rfidUidSchema = z
   .string()
-  .trim()
   .transform((value) => value.replaceAll(/[^0-9a-f]/gi, "").toUpperCase())
   .pipe(
     z
       .string()
       .min(8, "RFID UID must contain at least four bytes")
       .max(32, "RFID UID is too long")
-      .regex(/^[0-9A-F]+$/)
       .refine((value) => value.length % 2 === 0, "RFID UID must contain full bytes"),
   );
 

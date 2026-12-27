@@ -69,17 +69,9 @@ async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
     chunks.push(value);
   }
 
-  const bytes = new Uint8Array(received);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
   const payload = (() => {
     try {
-      return z.unknown().parse(JSON.parse(new TextDecoder().decode(bytes)));
+      return z.unknown().parse(JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))));
     } catch {
       throw new PantryError("Request body is not valid JSON", 400, "invalid_json");
     }
@@ -94,28 +86,17 @@ interface ApiProblem {
   code: string;
 }
 
-const validationIssueSchema = z
-  .object({
-    message: z.string().optional(),
-    path: z.array(z.union([z.string(), z.number(), z.symbol()])).optional(),
-  })
-  .catch({});
-
-const validationErrorSchema = z.object({ issues: z.array(z.unknown()) });
-
 function issue(cause: unknown): ApiProblem {
   if (cause instanceof PantryError) {
     return { message: cause.message, status: cause.status, code: cause.code };
   }
 
-  const validation = validationErrorSchema.safeParse(cause);
-
-  if (validation.success) {
-    const first = validationIssueSchema.parse(validation.data.issues[0]);
-    const field = first.path?.length ? `${first.path.join(".")}: ` : "";
+  if (cause instanceof z.ZodError) {
+    const first = cause.issues[0];
+    const field = first?.path.length ? `${first.path.join(".")}: ` : "";
 
     return {
-      message: `${field}${first.message ?? "Request validation failed"}`,
+      message: `${field}${first?.message ?? "Request validation failed"}`,
       status: 422,
       code: "validation_error",
     };
@@ -135,24 +116,12 @@ function unauthorized(): Response {
   );
 }
 
-function decodedItemId(encoded: string): string {
+function decodedId(encoded: string, schema: z.ZodType<string>, label: string): string {
   try {
-    return itemIdSchema.parse(decodeURIComponent(encoded));
+    return schema.parse(decodeURIComponent(encoded));
   } catch (error) {
     if (error instanceof URIError) {
-      throw new PantryError("Item path is not valid URL encoding", 400, "invalid_path");
-    }
-
-    throw error;
-  }
-}
-
-function decodedEventId(encoded: string): string {
-  try {
-    return eventIdSchema.parse(decodeURIComponent(encoded));
-  } catch (error) {
-    if (error instanceof URIError) {
-      throw new PantryError("Event path is not valid URL encoding", 400, "invalid_path");
+      throw new PantryError(`${label} path is not valid URL encoding`, 400, "invalid_path");
     }
 
     throw error;
@@ -229,7 +198,7 @@ async function route(request: Request, env: Cloudflare.Env): Promise<Response> {
   const adjustmentId = /^\/api\/items\/([^/]+)\/adjust$/.exec(pathname)?.[1];
 
   if (adjustmentId !== undefined && request.method === "POST") {
-    const itemId = decodedItemId(adjustmentId);
+    const itemId = decodedId(adjustmentId, itemIdSchema, "Item");
     const input = await body(request, adjustInventorySchema);
 
     return json(
@@ -244,7 +213,7 @@ async function route(request: Request, env: Cloudflare.Env): Promise<Response> {
   const undoId = /^\/api\/events\/([^/]+)\/undo$/.exec(pathname)?.[1];
 
   if (undoId !== undefined && request.method === "POST") {
-    const result = await undoScan(env.DB, decodedEventId(undoId));
+    const result = await undoScan(env.DB, decodedId(undoId, eventIdSchema, "Event"));
 
     return json(result, result.idempotentReplay ? 200 : 201);
   }
@@ -252,7 +221,7 @@ async function route(request: Request, env: Cloudflare.Env): Promise<Response> {
   const linkId = /^\/api\/items\/([^/]+)\/link$/.exec(pathname)?.[1];
 
   if (linkId !== undefined && request.method === "POST") {
-    const itemId = decodedItemId(linkId);
+    const itemId = decodedId(linkId, itemIdSchema, "Item");
     const input = await body(request, dashboardLinkItemSchema);
 
     return json({

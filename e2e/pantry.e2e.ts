@@ -1,23 +1,53 @@
-import { beforeEach, test } from "@e2e-dev/web";
+import { beforeEach, test, type Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { pantrySnapshotSchema } from "../src/shared/pantry.ts";
+
+type Post = {
+  path: string;
+  body: Record<string, string | number | null>;
+  token: string | null;
+  visible: boolean;
+};
+
+type PostOptions = { token?: string | null; visible?: boolean };
+
+/** POST as the signed-in tab would, or as the station with its token. Resolves to the status. */
+function post(
+  browser: Browser,
+  path: string,
+  body: Post["body"],
+  { token = null, visible = false }: PostOptions = {},
+): Promise<number> {
+  return browser.evaluate(
+    async (request: Post) => {
+      const headers = new Headers({ "Content-Type": "application/json" });
+
+      if (request.token) {
+        headers.set("Authorization", `Bearer ${request.token}`);
+      }
+
+      const response = await fetch(request.path, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(request.body),
+      });
+
+      if (request.visible) {
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+
+      return response.status;
+    },
+    { path, body, token, visible },
+  );
+}
 
 beforeEach(async ({ app, screen, browser }) => {
   await app.open("/");
   await screen.getByRole("button", "Sign in").tap();
   await expect(screen.getByRole("button", "Lock pantry dashboard")).toBeVisible();
 
-  const status = await browser.evaluate(async () => {
-    const response = await fetch("/api/items/itm-coffee/link", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ onHand: 1, rfidUid: null }),
-    });
-
-    return response.status;
-  });
-
-  expect(status).toBe(200);
+  expect(await post(browser, "/api/items/itm-coffee/link", { onHand: 1, rfidUid: null })).toBe(200);
   await screen.getByRole("button", "Lock pantry dashboard").tap();
   await expect(screen.getByRole("button", "Sign in")).toBeVisible();
 });
@@ -73,16 +103,8 @@ test("a late unauthorized response cannot lock a new session", async ({ app, scr
   await app.open("/");
   await screen.getByRole("button", "Sign in").tap();
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
-  let entered!: () => void;
-  let release!: () => void;
-
-  const ready = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-
-  const resumed = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: ready, resolve: entered } = Promise.withResolvers<void>();
+  const { promise: resumed, resolve: release } = Promise.withResolvers<void>();
 
   await browser.route("**/api/items/itm-coffee/adjust", async (route) => {
     entered();
@@ -133,17 +155,8 @@ test("a delayed refresh cannot replace newer stock", async ({ app, screen, brows
   await screen.getByRole("button", "Sign in").tap();
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
   let calls = 0;
-
-  let entered!: () => void;
-  let release!: () => void;
-
-  const ready = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-
-  const resumed = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: ready, resolve: entered } = Promise.withResolvers<void>();
+  const { promise: resumed, resolve: release } = Promise.withResolvers<void>();
 
   await browser.route("**/api/snapshot", async (route) => {
     calls += 1;
@@ -188,20 +201,45 @@ test("shows stock changed elsewhere when the tab becomes visible again", async (
   await screen.getByRole("button", "Sign in").tap();
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
 
-  const status = await browser.evaluate(async () => {
-    const response = await fetch("/api/items/itm-coffee/adjust", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ eventId: `web-${crypto.randomUUID()}`, delta: 2 }),
-    });
-
-    document.dispatchEvent(new Event("visibilitychange"));
-
-    return response.status;
-  });
+  const status = await post(
+    browser,
+    "/api/items/itm-coffee/adjust",
+    { eventId: `web-${crypto.randomUUID()}`, delta: 2 },
+    { visible: true },
+  );
 
   expect(status).toBe(200);
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("3");
+});
+
+test("clears an old connection error when the tab refreshes on its own", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in").tap();
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
+  let fail = true;
+  await browser.route("**/api/snapshot", async (route) => {
+    if (fail) {
+      await route.fulfill({ status: 503, json: { error: { message: "fixture outage" } } });
+    } else {
+      await route.continue();
+    }
+  });
+  await screen.getByRole("button", "Add one bag of Coffee beans").tap();
+  await expect(screen.getByRole("alert")).toContainText("The count was saved");
+
+  // The outage ends; the tab becomes visible again and refreshes without the retry button.
+  fail = false;
+  await browser.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    return true;
+  });
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("2");
+  await expect(screen.getByRole("alert")).not.toBeVisible();
 });
 
 test("checks counts on the shelf, survives a change in between, and adds what is missing", async ({
@@ -213,17 +251,7 @@ test("checks counts on the shelf, survives a change in between, and adds what is
   await screen.getByRole("button", "Sign in").tap();
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
 
-  const status = await browser.evaluate(async () => {
-    const response = await fetch("/api/items/itm-oats/link", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ onHand: 2 }),
-    });
-
-    return response.status;
-  });
-
-  expect(status).toBe(200);
+  expect(await post(browser, "/api/items/itm-oats/link", { onHand: 2 })).toBe(200);
 
   // Age exactly two counts for this visit; every later snapshot is the real one.
   let aged = false;
@@ -255,14 +283,9 @@ test("checks counts on the shelf, survives a change in between, and adds what is
   await expect(screen.getByRole("heading", "Coffee beans")).toBeVisible();
   await expect(browser.locator(".check-confirm")).toBeFocused();
 
-  const scanned = await browser.evaluate(async () => {
-    const response = await fetch("/api/items/itm-coffee/adjust", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ eventId: `web-${crypto.randomUUID()}`, delta: 1 }),
-    });
-
-    return response.status;
+  const scanned = await post(browser, "/api/items/itm-coffee/adjust", {
+    eventId: `web-${crypto.randomUUID()}`,
+    delta: 1,
   });
 
   expect(scanned).toBe(200);
@@ -311,23 +334,15 @@ test("undo a mistaken station scan once, and a replayed scan does not subtract a
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("1");
 
   // Station traffic: link the tag, then consume one bag.
-  const statuses = await browser.evaluate(async (token) => {
-    const link = await fetch("/api/items/itm-coffee/link", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rfidUid: "A1B2C3D4" }),
-    });
+  const scan = { eventId: "evt-e2e-mistake", tagUid: "A1B2C3D4", mode: "consume" };
+  const link = await post(browser, "/api/items/itm-coffee/link", { rfidUid: "A1B2C3D4" });
 
-    const scan = await fetch("/api/device/scans", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ eventId: "evt-e2e-mistake", tagUid: "A1B2C3D4", mode: "consume" }),
-    });
+  const first = await post(browser, "/api/device/scans", scan, {
+    token: stationToken,
+    visible: true,
+  });
 
-    document.dispatchEvent(new Event("visibilitychange"));
-
-    return [link.status, scan.status];
-  }, stationToken);
+  const statuses = [link, first];
 
   expect(statuses).toEqual([200, 201]);
   await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("0");
@@ -338,17 +353,10 @@ test("undo a mistaken station scan once, and a replayed scan does not subtract a
   await expect(screen.getByRole("button", "Undo use of Coffee beans")).not.toBeVisible();
 
   // The station reconnects and uploads the same scan again.
-  const replay = await browser.evaluate(async (token) => {
-    const response = await fetch("/api/device/scans", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ eventId: "evt-e2e-mistake", tagUid: "A1B2C3D4", mode: "consume" }),
-    });
-
-    document.dispatchEvent(new Event("visibilitychange"));
-
-    return response.status;
-  }, stationToken);
+  const replay = await post(browser, "/api/device/scans", scan, {
+    token: stationToken,
+    visible: true,
+  });
 
   expect(replay).toBe(200);
   await app.open("/");

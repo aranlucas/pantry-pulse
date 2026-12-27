@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { expect, it } from "vitest";
 import { applyAdjustment, getItem } from "@/server/repository";
+import { withBatch } from "./d1";
 
 it("replays a concurrent consume that commits after the duplicate reads stock", async () => {
   await env.DB.prepare(
@@ -20,23 +21,16 @@ it("replays a concurrent consume that commits after the duplicate reads stock", 
 
   // Real D1 for every query. The duplicate reads one bag and no event; the original
   // then takes that bag before the duplicate continues to its write.
-  // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
-  const overtaken: D1Database = {
-    prepare: env.DB.prepare.bind(env.DB),
-    async batch<T>(statements: D1PreparedStatement[]) {
-      const results = await env.DB.batch<T>(statements);
-      reads += 1;
+  const overtaken = withBatch(env.DB, async <T>(statements: D1PreparedStatement[]) => {
+    const results = await env.DB.batch<T>(statements);
+    reads += 1;
 
-      if (reads === 1) {
-        original = await applyAdjustment(env.DB, input);
-      }
+    if (reads === 1) {
+      original = await applyAdjustment(env.DB, input);
+    }
 
-      return results;
-    },
-    exec: env.DB.exec.bind(env.DB),
-    withSession: env.DB.withSession.bind(env.DB),
-    dump: env.DB.dump.bind(env.DB),
-  };
+    return results;
+  });
 
   expect(await applyAdjustment(overtaken, input)).toMatchObject({
     idempotentReplay: true,

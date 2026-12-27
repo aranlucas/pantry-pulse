@@ -65,7 +65,8 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
     }
   }
 
-  async function reload(failureMessage?: string): Promise<void> {
+  /** `clearError` drops the shown error once the fetched snapshot is applied. */
+  async function reload(failureMessage?: string, clearError = false): Promise<void> {
     const request = ++revision.current;
 
     try {
@@ -80,6 +81,10 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
       setExpandedItemId((id) =>
         next.items.some((item) => item.id === id) ? id : (next.items[0]?.id ?? null),
       );
+
+      if (clearError) {
+        setError(null);
+      }
     } catch (cause) {
       if (!isCurrent() || request !== revision.current) {
         return;
@@ -107,7 +112,8 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
   // Station scans arrive while the dashboard sits in a background tab or a locked phone.
   const refreshWhenVisible = useEffectEvent(async () => {
     if (document.visibilityState === "visible" && !pendingItemId && !refreshing) {
-      await reload();
+      // A fresh snapshot replaces a stale connection error. Other callers set errors themselves.
+      await reload(undefined, true);
     }
   });
 
