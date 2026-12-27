@@ -36,6 +36,7 @@ ScanMode mode = ScanMode::Consume;
 String lastTag;
 unsigned long lastScanAt = 0;
 unsigned long lastWifiAttemptAt = 0;
+bool wifiAttempted = false;
 unsigned long lastButtonChangeAt = 0;
 bool lastButtonReading = HIGH;
 bool stableButtonState = HIGH;
@@ -71,12 +72,11 @@ uint32_t eventSequence(JsonObjectConst event, uint32_t fallback) {
   return sequence == 0 ? fallback : sequence;
 }
 
-bool eventComesBefore(const StoredEvent& left, const StoredEvent& right) {
-  return left.sequence < right.sequence;
+uint32_t followingSequence(uint32_t sequence) {
+  return sequence == UINT32_MAX ? 1 : sequence + 1;
 }
 
-void appendStoredEvent(JsonArray events, const StoredEvent& stored) {
-  JsonObject event = events.add<JsonObject>();
+void writeStoredEvent(JsonObject event, const StoredEvent& stored) {
   event["tag"] = stored.tag;
   event["eventId"] = stored.eventId;
   event["mode"] = stored.mode;
@@ -84,14 +84,11 @@ void appendStoredEvent(JsonArray events, const StoredEvent& stored) {
   event["sequence"] = stored.sequence;
 }
 
-bool persistEvent(size_t slot, JsonObjectConst event) {
+bool persistEvent(const StoredEvent& stored) {
   JsonDocument record;
-  record["tag"] = event["tag"] | "";
-  record["eventId"] = event["eventId"] | "";
-  record["mode"] = event["mode"] | "consume";
-  record["slot"] = slot;
-  record["sequence"] = event["sequence"] | 0;
+  writeStoredEvent(record.to<JsonObject>(), stored);
 
+  const size_t slot = stored.slot;
   String encoded;
   serializeJson(record, encoded);
   const String key = outboxSlotKey(slot);
@@ -162,7 +159,8 @@ void ensureWifi() {
   if (WiFi.status() == WL_CONNECTED) return;
 
   const unsigned long now = millis();
-  if (now - lastWifiAttemptAt < kWifiRetryMs) return;
+  if (wifiAttempted && now - lastWifiAttemptAt < kWifiRetryMs) return;
+  wifiAttempted = true;
   lastWifiAttemptAt = now;
 
   Serial.println("Connecting to Wi-Fi...");
@@ -208,8 +206,6 @@ void addScanAge(JsonDocument& payload, JsonObjectConst event) {
 }
 
 SendResult sendScan(JsonObjectConst event, const String& tag, const String& eventId, ScanMode selectedMode) {
-  if (!endpointConfigured) return SendResult::Retry;
-
   // Kept between scans: a TLS handshake costs far more than the request itself.
   // HTTPClient's destructor closes the connection, so both objects must persist.
   // Declared in this order so that `client` outlives `http`.
@@ -299,7 +295,6 @@ void loadOutbox() {
   StoredEvent stored[kMaxOutboxEvents];
   bool occupied[kMaxOutboxEvents] = {};
   size_t count = 0;
-  uint32_t largestSequence = 0;
 
   for (size_t slot = 0; slot < kMaxOutboxEvents; ++slot) {
     const String key = outboxSlotKey(slot);
@@ -325,8 +320,17 @@ void loadOutbox() {
     const uint32_t sequence = eventSequence(record.as<JsonObjectConst>(), slot + 1);
     stored[count++] = {tag, eventId, storedMode, slot, sequence};
     occupied[slot] = true;
-    largestSequence = max(largestSequence, sequence);
   }
+
+  std::sort(stored, stored + count, [](const StoredEvent& a, const StoredEvent& b) {
+    return a.sequence < b.sequence;
+  });
+  // A FIFO can span at most 24 consecutive scans. Across wrap, the high numbers came first.
+  const auto wrap = std::adjacent_find(stored, stored + count, [](const StoredEvent& a, const StoredEvent& b) {
+    return b.sequence - a.sequence > UINT32_MAX - kMaxOutboxEvents;
+  });
+  if (wrap != stored + count) std::rotate(stored, wrap + 1, stored + count);
+  nextSequence = count == 0 ? 1 : followingSequence(stored[count - 1].sequence);
 
   // Migrate queues written by the original single-string implementation. A
   // legacy record is skipped once its event ID is already present in a slot,
@@ -365,20 +369,15 @@ void loadOutbox() {
           break;
         }
 
-        JsonDocument candidate;
-        candidate["tag"] = tag;
-        candidate["eventId"] = eventId;
-        candidate["mode"] = storedMode;
-        candidate["sequence"] = largestSequence == UINT32_MAX ? 1 : largestSequence + 1;
-        if (!persistEvent(slot, candidate.as<JsonObjectConst>())) {
+        stored[count] = {tag, eventId, storedMode, slot, nextSequence};
+        if (!persistEvent(stored[count])) {
           migrationComplete = false;
           break;
         }
 
-        const uint32_t sequence = candidate["sequence"] | 1;
-        stored[count++] = {tag, eventId, storedMode, slot, sequence};
+        ++count;
         occupied[slot] = true;
-        largestSequence = sequence;
+        nextSequence = followingSequence(nextSequence);
       }
     }
 
@@ -391,10 +390,10 @@ void loadOutbox() {
     }
   }
 
-  std::sort(stored, stored + count, eventComesBefore);
   JsonArray events = outboxEvents();
-  for (size_t index = 0; index < count; ++index) appendStoredEvent(events, stored[index]);
-  nextSequence = largestSequence == UINT32_MAX ? 1 : largestSequence + 1;
+  for (size_t index = 0; index < count; ++index) {
+    writeStoredEvent(events.add<JsonObject>(), stored[index]);
+  }
   Serial.printf("Loaded %u pending scan(s)\n", static_cast<unsigned>(outboxEvents().size()));
 }
 
@@ -419,24 +418,16 @@ bool enqueueScan(const String& tag, const String& eventId, ScanMode selectedMode
     return false;
   }
 
-  JsonDocument candidate;
-  candidate["tag"] = tag;
-  candidate["eventId"] = eventId;
-  candidate["mode"] = modeName(selectedMode);
-  candidate["sequence"] = nextSequence;
-  if (!persistEvent(slot, candidate.as<JsonObjectConst>())) {
+  const StoredEvent stored = {tag, eventId, modeName(selectedMode), slot, nextSequence};
+  if (!persistEvent(stored)) {
     flashStatus(7, 45, 45);
     return false;
   }
 
-  StoredEvent stored = {tag, eventId, modeName(selectedMode), slot, nextSequence};
-  appendStoredEvent(events, stored);
-  events[events.size() - 1]["scannedAtMs"] = uptimeMs();
-  if (nextSequence == UINT32_MAX) {
-    nextSequence = 1;
-  } else {
-    ++nextSequence;
-  }
+  JsonObject event = events.add<JsonObject>();
+  writeStoredEvent(event, stored);
+  event["scannedAtMs"] = uptimeMs();
+  nextSequence = followingSequence(nextSequence);
   Serial.printf("Queued %s for tag %s (%u pending)\n", modeName(selectedMode), tag.c_str(), static_cast<unsigned>(events.size()));
   return true;
 }

@@ -59,6 +59,7 @@ button:disabled {
   opacity: 0.58;
 }
 
+a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
@@ -400,8 +401,6 @@ label {
   padding: 10px 0 11px;
   border-bottom: 1px solid var(--rule);
   color: var(--muted);
-  font-size: 9px;
-  letter-spacing: 0.13em;
   text-transform: uppercase;
 }
 
@@ -456,7 +455,6 @@ label {
   overflow: hidden;
   color: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 10px;
   letter-spacing: 0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -495,7 +493,6 @@ label {
 
 .stock-status {
   color: var(--muted);
-  font-size: 10px;
 }
 
 .is-low .stock-status,
@@ -508,7 +505,6 @@ label {
   align-items: baseline;
   gap: 4px;
   color: var(--muted);
-  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -529,17 +525,12 @@ label {
 }
 
 .quantity-button {
-  width: 36px;
-  min-width: 36px;
-  height: 36px;
-  min-height: 36px;
   background: transparent;
 }
 
 .quantity-output {
   display: inline-grid;
   min-width: 25px;
-  min-height: 36px;
   place-items: center;
   color: var(--charcoal);
   font-size: 13px;
@@ -595,8 +586,6 @@ label {
 .activity-table-head {
   padding: 0 0 10px;
   color: var(--muted);
-  font-size: 9px;
-  letter-spacing: 0.13em;
   text-transform: uppercase;
 }
 
@@ -650,7 +639,6 @@ label {
   overflow: hidden;
   color: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 9px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -808,7 +796,6 @@ label {
   padding-top: 15px;
   border-top: 1px solid var(--rule-dark);
   color: var(--muted);
-  font-size: 10px;
 }
 
 .receipt-total span:first-child {
@@ -1314,7 +1301,6 @@ label {
 
   .dashboard-main {
     display: block;
-    min-height: calc(100vh - 82px);
     padding: 0 20px 104px;
   }
 
@@ -1333,7 +1319,6 @@ label {
   }
 
   .inventory-pane {
-    min-width: 0;
     padding: 34px 0 0;
   }
 
@@ -1359,17 +1344,8 @@ label {
     max-width: none;
   }
 
-  .check-count .quantity-button {
-    width: 64px;
-    height: 64px;
-  }
-
   .ledger-column-labels {
     display: none;
-  }
-
-  .ledger-section {
-    border-top-color: var(--rule-dark);
   }
 
   .ledger-label-row {
@@ -1410,7 +1386,6 @@ label {
     grid-column: 2;
     grid-row: 1;
     justify-self: end;
-    font-size: 10px;
   }
 
   .have-target-cell strong {
@@ -1422,10 +1397,6 @@ label {
     grid-row: 2;
     gap: 6px;
     padding: 4px 0 5px 53px;
-  }
-
-  .stock-status {
-    font-size: 9px;
   }
 
   .adjust-cell {
@@ -1441,16 +1412,8 @@ label {
     display: flex;
   }
 
-  .quantity-button {
-    width: 42px;
-    min-width: 42px;
-    height: 42px;
-    min-height: 42px;
-  }
-
   .quantity-output {
     min-width: 42px;
-    min-height: 42px;
   }
 
   .activity-section {
@@ -1470,14 +1433,12 @@ label {
   .activity-source {
     grid-column: 2;
     grid-row: 2;
-    font-size: 10px;
   }
 
   .activity-time {
     grid-column: 3;
     grid-row: 1 / span 2;
     align-self: center;
-    font-size: 10px;
   }
 
   .activity-item {
@@ -1547,7 +1508,6 @@ label {
 
   .access-layout {
     display: block;
-    min-height: calc(100vh - 82px);
   }
 
   .access-copy {
@@ -1668,14 +1628,8 @@ label {
 }
 .quantity-button {
   width: 44px;
-  min-width: 44px;
   height: 44px;
-  min-height: 44px;
 }
 .quantity-output {
   min-height: 44px;
-}
-a:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 3px;
 }

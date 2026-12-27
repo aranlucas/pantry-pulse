@@ -8,13 +8,6 @@ export type InitialSession =
 
 export async function restoreSession(): Promise<InitialSession> {
   try {
-    window.sessionStorage.removeItem("pantry-pulse-admin-token");
-    window.sessionStorage.removeItem("pantry-pulse-tab");
-  } catch {
-    // Browser storage is optional. Only the HttpOnly cookie authenticates requests.
-  }
-
-  try {
     return { phase: "ready", snapshot: await fetchSnapshot() };
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 401) {

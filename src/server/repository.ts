@@ -1,3 +1,4 @@
+import { countStatus } from "../shared/count-status";
 import type {
   InventoryActivity,
   InventorySource,
@@ -5,8 +6,8 @@ import type {
   PantrySnapshot,
   ShoppingNeed,
   ShoppingNeedChange,
-} from "./types";
-import { countStatus, PantryError } from "./types";
+} from "../shared/pantry";
+import { PantryError } from "./types";
 
 const itemColumns = `
   id,
@@ -333,6 +334,7 @@ type ScanRow = {
   itemId: string;
   source: InventorySource;
   revertsEventId: string | null;
+  earlierId: string | null;
 };
 
 /**
@@ -340,20 +342,15 @@ type ScanRow = {
  * A scan a count already covers, or one that is no longer the newest, is refused.
  */
 export async function undoScan(db: D1Database, scanId: string): Promise<AdjustmentResult> {
-  const lookup = await db.batch([
-    db
-      .prepare(
-        `SELECT id, item_id AS itemId, source, reverts_event_id AS revertsEventId
-         FROM inventory_events WHERE id = ?`,
-      )
-      .bind(scanId),
-    db.prepare("SELECT id FROM inventory_events WHERE reverts_event_id = ?").bind(scanId),
-  ]);
-
-  // SAFETY: The first statement projects exactly ScanRow.
-  const scan = batchResult(lookup, 0).results[0] as ScanRow | undefined;
-  // SAFETY: The second statement projects exactly IdRow.
-  const earlier = batchResult(lookup, 1).results[0] as IdRow | undefined;
+  // earlierId is a reversal already recorded for this scan; reusing it keeps the retry idempotent.
+  const scan = await db
+    .prepare(
+      `SELECT id, item_id AS itemId, source, reverts_event_id AS revertsEventId,
+              (SELECT id FROM inventory_events WHERE reverts_event_id = ?1) AS earlierId
+       FROM inventory_events WHERE id = ?1`,
+    )
+    .bind(scanId)
+    .first<ScanRow>();
 
   if (!scan) {
     throw new PantryError("That scan is no longer in the journal", 404, "scan_not_found");
@@ -363,7 +360,7 @@ export async function undoScan(db: D1Database, scanId: string): Promise<Adjustme
     throw new PantryError("Only a station scan can be undone", 409, "scan_not_undoable");
   }
 
-  const reversalId = earlier?.id ?? `evt-${crypto.randomUUID()}`;
+  const reversalId = scan.earlierId ?? `evt-${crypto.randomUUID()}`;
   let results: D1Result[];
 
   try {
@@ -763,17 +760,10 @@ export async function assertDatabaseHealthy(db: D1Database): Promise<void> {
   await db.prepare("SELECT 1 AS healthy").first();
 }
 
-export async function pruneInventoryEvents(
-  db: D1Database,
-  retentionDays = 90,
-): Promise<RetentionReport> {
-  if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650) {
-    throw new Error("Invalid inventory event retention period");
-  }
-
+export async function pruneInventoryEvents(db: D1Database): Promise<RetentionReport> {
   // One bound value for both statements: an event is archived exactly when it is deleted.
   // Comparing the stored ISO text directly lets SQLite use idx_events_created.
-  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+  const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
 
   const results = await db.batch<CountRow>([
     db

@@ -1,7 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
-import { itemSchema, type ShoppingNeed } from "../shared/pantry";
+import { countStatus } from "../shared/count-status";
+import { itemSchema, type PantryItem, type ShoppingNeed } from "../shared/pantry";
 import { countStatusSchema, inventorySourceSchema } from "../shared/pantry-enums";
 import { applyAdjustment, getInventory, getShoppingQueue, linkItem } from "./repository";
 import {
@@ -10,8 +11,7 @@ import {
   shoppingExportSchema,
   snapshotQuerySchema,
 } from "./schemas";
-import type { McpAccess, PantryItem } from "./types";
-import { countStatus, PantryError } from "./types";
+import { PantryError, type McpAccess } from "./types";
 
 const adjustmentResultSchema = z.object({
   item: itemSchema,
@@ -139,6 +139,14 @@ function toolError(cause: unknown) {
   };
 }
 
+async function runTool<T extends Record<string, unknown>>(run: () => Promise<T>) {
+  try {
+    return result(await run());
+  } catch (error) {
+    return toolError(error);
+  }
+}
+
 export function createPantryMcpServer(env: Cloudflare.Env, access: McpAccess): McpServer {
   const server = new McpServer({ name: "pantry-pulse", version: "0.1.0" });
 
@@ -157,13 +165,7 @@ export function createPantryMcpServer(env: Cloudflare.Env, access: McpAccess): M
         openWorldHint: false,
       },
     },
-    async (query) => {
-      try {
-        return result(snapshotView(await getInventory(env.DB, query.activity), query));
-      } catch (error) {
-        return toolError(error);
-      }
-    },
+    (query) => runTool(async () => snapshotView(await getInventory(env.DB, query.activity), query)),
   );
 
   server.registerTool(
@@ -185,8 +187,8 @@ export function createPantryMcpServer(env: Cloudflare.Env, access: McpAccess): M
         openWorldHint: false,
       },
     },
-    async ({ format }) => {
-      try {
+    ({ format }) =>
+      runTool(async () => {
         const shoppingQueue = await getShoppingQueue(env.DB);
 
         const text =
@@ -196,11 +198,8 @@ export function createPantryMcpServer(env: Cloudflare.Env, access: McpAccess): M
               ? "Pantry is stocked."
               : shoppingQueue.map(markdownQueueLine).join("\n");
 
-        return result({ format, itemCount: shoppingQueue.length, text });
-      } catch (error) {
-        return toolError(error);
-      }
-    },
+        return { format, itemCount: shoppingQueue.length, text };
+      }),
   );
 
   if (access === "write") {
@@ -219,13 +218,8 @@ export function createPantryMcpServer(env: Cloudflare.Env, access: McpAccess): M
           openWorldHint: false,
         },
       },
-      async (input) => {
-        try {
-          return result({ ...(await applyAdjustment(env.DB, { ...input, source: "mcp" })) });
-        } catch (error) {
-          return toolError(error);
-        }
-      },
+      (input) =>
+        runTool(async () => ({ ...(await applyAdjustment(env.DB, { ...input, source: "mcp" })) })),
     );
 
     server.registerTool(
@@ -243,13 +237,8 @@ export function createPantryMcpServer(env: Cloudflare.Env, access: McpAccess): M
           openWorldHint: true,
         },
       },
-      async ({ itemId, ...patch }) => {
-        try {
-          return result({ item: await linkItem(env.DB, itemId, patch) });
-        } catch (error) {
-          return toolError(error);
-        }
-      },
+      ({ itemId, ...patch }) =>
+        runTool(async () => ({ item: await linkItem(env.DB, itemId, patch) })),
     );
   }
 

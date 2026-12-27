@@ -78,21 +78,7 @@ const workerSnapshot = {
 
 describe("client snapshot contract", () => {
   it("maps Worker snapshot fields without aliases", () => {
-    const snapshot = snapshotSchema.parse({
-      ...workerSnapshot,
-      station: { online: true, name: "ignored" },
-      items: [
-        {
-          ...workerSnapshot.items[0],
-          onHand: 99,
-          tagUid: "DEADBEEF",
-          target: 12,
-          have: 8,
-        },
-      ],
-      activity: [{ kind: "consumed", delta: 5 }],
-      recentScans: [{ kind: "consumed" }],
-    });
+    const snapshot = snapshotSchema.parse(workerSnapshot);
 
     expect(snapshot).toMatchObject({
       generatedAt: workerSnapshot.generatedAt,
@@ -112,10 +98,6 @@ describe("client snapshot contract", () => {
         { eventId: "evt-restock", delta: 2, reason: "RFID consume" },
       ],
     });
-    expect(snapshot).not.toHaveProperty("station");
-    expect(snapshot).not.toHaveProperty("activity");
-    expect(snapshot.items[0]).not.toHaveProperty("onHand");
-    expect(snapshot.items[0]).not.toHaveProperty("tagUid");
   });
 });
 

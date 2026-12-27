@@ -4,7 +4,42 @@ import { describe, expect, it } from "vitest";
 import { ActivitySection } from "@/client/activity-section";
 import { Dashboard } from "@/client/dashboard";
 import { ShoppingReceipt } from "@/client/shopping-receipt";
-import type { PantrySnapshot, ShoppingItem } from "@/client/types";
+import type { ActivityEvent, PantrySnapshot, ShoppingItem } from "@/client/types";
+
+const queuedLine: ShoppingItem = {
+  itemId: "itm-milk",
+  name: "Oat milk",
+  unit: "carton",
+  quantityNeeded: 2,
+  quantity: 1,
+  targetQuantity: 3,
+  catalogProvider: "example-grocery",
+  providerItemId: "sku-1",
+  countedAt: null,
+  countDoubtedAt: null,
+  countStatus: "needs_check",
+  lastChange: {
+    delta: -1,
+    source: "device",
+    reason: "RFID consume",
+    createdAt: "2026-09-17T12:00:00.000Z",
+  },
+};
+
+const consumeEvent: ActivityEvent = {
+  eventId: "evt-consume",
+  itemId: "itm-milk",
+  itemName: "Oat milk",
+  rfidUid: "A1B2C3D4",
+  delta: -1,
+  source: "admin",
+  reason: "manual adjustment",
+  deviceId: null,
+  createdAt: "2026-09-17T00:00:00.000Z",
+  occurredAt: null,
+  alreadyCounted: false,
+  undoable: false,
+};
 
 const snapshot: PantrySnapshot = {
   generatedAt: "2026-09-17T00:00:00.000Z",
@@ -39,43 +74,8 @@ const snapshot: PantrySnapshot = {
       updatedAt: "2026-09-17T00:00:00.000Z",
     },
   ],
-  shoppingQueue: [
-    {
-      itemId: "itm-milk",
-      name: "Oat milk",
-      unit: "carton",
-      quantityNeeded: 2,
-      quantity: 1,
-      targetQuantity: 3,
-      catalogProvider: "example-grocery",
-      providerItemId: "sku-1",
-      countedAt: null,
-      countDoubtedAt: null,
-      countStatus: "needs_check",
-      lastChange: {
-        delta: -1,
-        source: "device",
-        reason: "RFID consume",
-        createdAt: "2026-09-17T12:00:00.000Z",
-      },
-    },
-  ],
-  recentActivity: [
-    {
-      eventId: "evt-consume",
-      itemId: "itm-milk",
-      itemName: "Oat milk",
-      rfidUid: "A1B2C3D4",
-      delta: -1,
-      source: "admin",
-      reason: "manual adjustment",
-      deviceId: null,
-      createdAt: "2026-09-17T00:00:00.000Z",
-      occurredAt: null,
-      alreadyCounted: false,
-      undoable: false,
-    },
-  ],
+  shoppingQueue: [queuedLine],
+  recentActivity: [consumeEvent],
 };
 
 function renderQueueView(): string {
@@ -127,14 +127,8 @@ describe("activity direction", () => {
     [-1, "RFID restock", "Consumed"],
     [2, "RFID consume", "Restocked"],
   ] as const)("renders delta %s independently of reason %s", (delta, reason, label) => {
-    const original = snapshot.recentActivity[0];
-
-    if (!original) {
-      throw new Error("Missing activity fixture");
-    }
-
     const html = renderToStaticMarkup(
-      <ActivitySection events={[{ ...original, delta, reason }]} />,
+      <ActivitySection events={[{ ...consumeEvent, delta, reason }]} />,
     );
 
     expect(html).toContain(`>${label}</span>`);
@@ -142,36 +136,25 @@ describe("activity direction", () => {
 });
 
 it("shows when a late scan happened and that the count already included it", () => {
-  const original = snapshot.recentActivity[0];
-
-  if (!original) {
-    throw new Error("Missing activity fixture");
-  }
-
   const occurredAt = "2026-09-15T08:00:00.000Z";
 
   const html = renderToStaticMarkup(
-    <ActivitySection events={[{ ...original, occurredAt, alreadyCounted: true }]} />,
+    <ActivitySection events={[{ ...consumeEvent, occurredAt, alreadyCounted: true }]} />,
   );
 
   expect(html).toContain(`dateTime="${occurredAt}"`);
   expect(html).toContain("Already in your count");
 });
 
+function renderUndo(undoable: boolean): string {
+  return renderToStaticMarkup(
+    <ActivitySection events={[{ ...consumeEvent, undoable }]} onUndo={() => {}} />,
+  );
+}
+
 it("offers Undo only on the scan the Worker marks undoable", () => {
-  const original = snapshot.recentActivity[0];
-
-  if (!original) {
-    throw new Error("Missing activity fixture");
-  }
-
-  const render = (undoable: boolean) =>
-    renderToStaticMarkup(
-      <ActivitySection events={[{ ...original, undoable }]} onUndo={() => {}} />,
-    );
-
-  expect(render(true)).toContain(">Undo</button>");
-  expect(render(false)).not.toContain("Undo");
+  expect(renderUndo(true)).toContain(">Undo</button>");
+  expect(renderUndo(false)).not.toContain("Undo");
 });
 
 function renderReceipt(item: ShoppingItem, pendingItemId: string | null = null): string {
@@ -181,15 +164,7 @@ function renderReceipt(item: ShoppingItem, pendingItemId: string | null = null):
 }
 
 describe("shopping queue reasons", () => {
-  const queued: ShoppingItem = (() => {
-    const [line] = snapshot.shoppingQueue;
-
-    if (!line) {
-      throw new Error("Missing shopping queue fixture");
-    }
-
-    return line;
-  })();
+  const queued = queuedLine;
 
   it("explains why an item is queued and flags an unconfirmed count", () => {
     const html = renderReceipt(queued);

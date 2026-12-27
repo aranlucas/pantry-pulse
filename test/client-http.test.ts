@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { restoreSession } from "@/client/session";
 import { ApiError, createAdjuster, createItem, fetchSnapshot, recordCount } from "@/client/api";
@@ -6,9 +6,13 @@ import { saveCheckedCount } from "@/client/check-save";
 import { savedItemSchema, snapshotSchema } from "@/client/snapshot";
 import { adjustInventorySchema } from "@/server/schemas";
 
-describe("API error boundary", () => {
-  afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  vi.stubGlobal("window", { setTimeout, clearTimeout });
+});
 
+afterEach(() => vi.unstubAllGlobals());
+
+describe("API error boundary", () => {
   it.each([
     [{ error: "station error" }, 400, "station error"],
     [{ error: { message: "nested error" } }, 422, "nested error"],
@@ -16,7 +20,6 @@ describe("API error boundary", () => {
     [{ message: 0, error: { message: "nested error" } }, 400, "Request failed (400)."],
     [null, 401, "Sign in to access this pantry."],
   ])("retains message precedence and fallbacks for %j", async (body, status, message) => {
-    vi.stubGlobal("window", { setTimeout, clearTimeout });
     vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(body), { status })));
     await expect(fetchSnapshot()).rejects.toThrow(message);
   });
@@ -25,11 +28,8 @@ describe("API error boundary", () => {
 type CapturedRequest = { url: string; method: string | undefined; body: unknown };
 
 describe("count confirmation request", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it("sends only a compare-and-set count, never link fields that could clear a tag", async () => {
     const requests: CapturedRequest[] = [];
-    vi.stubGlobal("window", { setTimeout, clearTimeout });
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       requests.push({
         url,
@@ -73,7 +73,6 @@ function rejected(status: number): Outcome {
 
 function stubAdjustments(...outcomes: Outcome[]): SentAdjustment[] {
   const sent: SentAdjustment[] = [];
-  vi.stubGlobal("window", { setTimeout, clearTimeout });
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     sent.push({ url, ...adjustInventorySchema.parse(JSON.parse(z.string().parse(init?.body))) });
 
@@ -88,8 +87,6 @@ function snapshotWithActivity(eventId: string | undefined) {
 }
 
 describe("dashboard adjustment retries", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it.each([
     ["a lost connection", offline],
     ["a timeout", timedOut],
@@ -153,34 +150,14 @@ describe("dashboard adjustment retries", () => {
   });
 });
 
-function stubBrowserSession(savedKey: string, savedValue: string) {
-  const storage = new Map([[savedKey, savedValue]]);
-  vi.stubGlobal("window", {
-    setTimeout,
-    clearTimeout,
-    isSecureContext: true,
-    sessionStorage: {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
-      removeItem: (key: string) => storage.delete(key),
-    },
-  });
-  vi.stubGlobal("navigator", { cookieEnabled: true });
-
-  return storage;
-}
-
 /** The write gets `outcome`; afterwards the pantry holds `items`. */
 function stubWrite(outcome: Outcome, items: unknown[]): void {
-  vi.stubGlobal("window", { setTimeout, clearTimeout });
   vi.stubGlobal("fetch", (url: string) =>
     url === "/api/snapshot" ? Promise.resolve(Response.json({ items })) : outcome(),
   );
 }
 
 describe("adding an item", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   const flour = { id: "itm-new", name: "Flour", unit: "bag", quantity: 1, targetQuantity: 2 };
   const sugar = { ...flour, name: "Sugar" };
 
@@ -210,8 +187,6 @@ function stored(quantity: number, countedAt: string, countDoubtedAt: string | nu
 }
 
 describe("saving a count from the pantry check", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   const shown = stored(2, "2026-12-22T10:00:00.000Z");
   const recounted = "2026-12-22T10:05:00.000Z";
 
@@ -231,12 +206,8 @@ describe("saving a count from the pantry check", () => {
   });
 });
 
-describe("dashboard session upgrade", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("clears legacy credentials without sending them and retries after an outage", async () => {
-    const storage = stubBrowserSession("pantry-pulse-admin-token", "previous-admin-token");
-
+describe("dashboard session restore", () => {
+  it("sends no credentials and retries after an outage", async () => {
     const request = vi
       .fn<typeof fetch>()
       .mockRejectedValueOnce(new TypeError("offline"))
@@ -244,7 +215,6 @@ describe("dashboard session upgrade", () => {
 
     vi.stubGlobal("fetch", request);
     expect(await restoreSession()).toMatchObject({ phase: "locked" });
-    expect(storage.size).toBe(0);
     expect(await restoreSession()).toMatchObject({ phase: "ready" });
 
     for (const [path, init] of request.mock.calls) {

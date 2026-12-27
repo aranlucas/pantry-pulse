@@ -44,10 +44,6 @@ export function ShoppingReceipt({
     setCopyError(null);
 
     try {
-      if (!navigator.clipboard) {
-        throw new Error("Clipboard unavailable");
-      }
-
       await navigator.clipboard.writeText(text);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2200);
