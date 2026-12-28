@@ -87,6 +87,48 @@ function snapshotWithActivity(eventId: string | undefined) {
 }
 
 describe("dashboard adjustment retries", () => {
+  it("shares one write for overlapping taps, then accepts a new tap after success", async () => {
+    const sent = stubAdjustments(applied, applied);
+    const adjuster = createAdjuster();
+
+    await Promise.all([adjuster.adjust("itm-milk", -1), adjuster.adjust("itm-milk", -1)]);
+    expect(sent).toHaveLength(1);
+
+    await adjuster.adjust("itm-milk", -1);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.eventId).not.toBe(sent[0]?.eventId);
+  });
+
+  it("shares a lost response and reuses that event on retry without blocking other changes", async () => {
+    const sent = stubAdjustments(offline, applied, applied, applied);
+    const adjuster = createAdjuster();
+
+    await Promise.all([
+      expect(adjuster.adjust("itm-milk", 1)).rejects.toMatchObject({ status: 0 }),
+      expect(adjuster.adjust("itm-milk", 1)).rejects.toMatchObject({ status: 0 }),
+      adjuster.adjust("itm-milk", -1),
+      adjuster.adjust("itm-oats", 1),
+    ]);
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent.map(({ eventId }) => eventId)).size).toBe(3);
+
+    await adjuster.adjust("itm-milk", 1);
+    expect(sent[3]).toEqual(sent[0]);
+  });
+
+  it("keeps a snapshot confirmation when the write times out afterwards", async () => {
+    const sent = stubAdjustments(timedOut, applied);
+    const adjuster = createAdjuster();
+
+    const pending = adjuster.adjust("itm-milk", 1);
+    adjuster.settle(snapshotWithActivity(sent[0]?.eventId));
+    await expect(pending).resolves.toBeUndefined();
+
+    await adjuster.adjust("itm-milk", 1);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.eventId).not.toBe(sent[0]?.eventId);
+  });
+
   it.each([
     ["a lost connection", offline],
     ["a timeout", timedOut],

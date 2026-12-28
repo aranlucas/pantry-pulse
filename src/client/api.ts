@@ -143,33 +143,48 @@ export type Adjuster = {
 };
 
 /**
- * Sends dashboard +/- adjustments for one session. While an adjustment's outcome
- * is uncertain, the next identical adjustment (same item and delta) reuses its
- * event ID, so the Worker replays it instead of applying it twice. A definite
- * response, or the event appearing in a snapshot, retires that ID, so the next
- * tap is a new change.
+ * Overlapping +/- taps for the same item and delta share one request. After an
+ * uncertain response, a retry reuses the event ID so the Worker can replay it.
+ * A definite response or a snapshot showing the event retires that ID.
  */
 export function createAdjuster(): Adjuster {
   const unconfirmed = new Map<string, string>();
+  const inFlight = new Map<string, Promise<void>>();
 
-  return {
-    async adjust(itemId, delta) {
-      const key = JSON.stringify([itemId, delta]);
-      const eventId = unconfirmed.get(key) ?? createEventId();
+  async function send(key: string, itemId: string, delta: number): Promise<void> {
+    const eventId = unconfirmed.get(key) ?? createEventId();
+    unconfirmed.set(key, eventId);
 
-      try {
-        await adjustItem(itemId, delta, eventId);
-      } catch (cause) {
-        if (isUncertainWrite(cause)) {
-          unconfirmed.set(key, eventId);
-        } else {
-          unconfirmed.delete(key);
-        }
-
-        throw cause;
+    try {
+      await adjustItem(itemId, delta, eventId);
+      unconfirmed.delete(key);
+    } catch (cause) {
+      if (!isUncertainWrite(cause)) {
+        unconfirmed.delete(key);
+      } else if (!unconfirmed.has(key)) {
+        // A snapshot confirmed this write while we waited for the response.
+        return;
       }
 
-      unconfirmed.delete(key);
+      throw cause;
+    } finally {
+      inFlight.delete(key);
+    }
+  }
+
+  return {
+    adjust(itemId, delta) {
+      const key = JSON.stringify([itemId, delta]);
+      const pending = inFlight.get(key);
+
+      if (pending) {
+        return pending;
+      }
+
+      const request = send(key, itemId, delta);
+      inFlight.set(key, request);
+
+      return request;
     },
 
     settle(snapshot) {
