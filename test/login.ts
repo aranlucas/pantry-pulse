@@ -5,7 +5,7 @@ import { z } from "zod";
 import { handleApi } from "@/server/http";
 
 const origin = "https://example.test";
-const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+const issuer = "https://auth.lucasarango.space/api/auth";
 const callback = origin + "/api/auth/callback/sidequest";
 
 export const config = {

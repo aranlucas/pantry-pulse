@@ -14,7 +14,7 @@ import { pantrySnapshotSchema } from "@/shared/pantry";
 const dashboardSession = "session";
 let cookie: string;
 const deviceToken = "test-device-token-with-enough-entropy";
-const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+const issuer = "https://auth.lucasarango.space/api/auth";
 const resource = "https://example.test/mcp";
 let keys: CryptoKeyPair;
 let ecKeys: CryptoKeyPair;

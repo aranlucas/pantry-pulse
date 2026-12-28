@@ -33,7 +33,7 @@ the shared sign-in intact. Remove an operator from the list to deny further
 access immediately.
 
 Dashboard ID tokens and MCP access tokens require RS256 and the exact issuer
-`https://auth.aranlucas.workers.dev/api/auth`. Dashboard login requires an ID
+`https://auth.lucasarango.space/api/auth`. Dashboard login requires an ID
 token and nonce. UserInfo alone cannot create a session.
 
 Each `/mcp` request requires an unexpired access token signed by shared Auth

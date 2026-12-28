@@ -10,7 +10,7 @@ const browserTest = import.meta.env.DEV && import.meta.env.MODE === "e2e";
 
 export const issuer = browserTest
   ? import.meta.env.FIXTURE_ISSUER
-  : "https://auth.aranlucas.workers.dev/api/auth";
+  : "https://auth.lucasarango.space/api/auth";
 
 const identity = z.object({
   iss: z.literal(issuer),
