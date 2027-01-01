@@ -16,6 +16,8 @@ export const eventIdSchema = z
 
 export const rfidUidSchema = z
   .string()
+  // Separators are fine. Dropping a mistyped letter would link a tag that never scans.
+  .regex(/^[^g-z]*$/i, "RFID UID can contain only 0-9, A-F and separators")
   .transform((value) => value.replaceAll(/[^0-9a-f]/gi, "").toUpperCase())
   .pipe(
     z

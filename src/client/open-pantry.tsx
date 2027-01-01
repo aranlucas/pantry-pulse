@@ -196,17 +196,31 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
     );
   }
 
-  async function saveLink(itemId: string, input: LinkItemInput): Promise<void> {
+  async function saveLink(item: InventoryItem, input: LinkItemInput): Promise<void> {
     revision.current += 1;
     setError(null);
 
     try {
-      await linkItem(itemId, input);
+      await linkItem(item.id, input);
     } catch (cause) {
       if (isCurrent() && isAuthError(cause)) {
         onLock(errorMessage(cause, "Sign in to access this pantry."));
 
         return;
+      }
+
+      const conflict = cause instanceof ApiError && cause.code === "inventory_conflict";
+
+      // The form's count is out of date, or the save went through unconfirmed.
+      if (isCurrent() && (conflict || isUncertainWrite(cause))) {
+        await reload();
+      }
+
+      if (conflict) {
+        throw new Error(
+          "Inventory changed before this correction completed. Close this form to see the new count, then try again.",
+          { cause },
+        );
       }
 
       throw cause;
@@ -217,7 +231,7 @@ export function OpenPantry({ initialSnapshot, isCurrent, onLock }: OpenPantryPro
     }
 
     setPanel(null);
-    setNotice(`${input.name || "Item"} linked to the pantry station.`);
+    setNotice(`${input.name ?? item.name} linked to the pantry station.`);
     await reload("The link was saved, but the pantry could not refresh. Try again to refresh.");
   }
 
