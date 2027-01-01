@@ -792,7 +792,12 @@ describe("Pantry Pulse Worker", () => {
     });
 
     expect(response.status).toBe(422);
-    expect(await response.json()).toMatchObject({ error: { code: "validation_error" } });
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: "validation_error",
+        message: "rfidUid: RFID UID can contain only 0-9, A-F and separators",
+      },
+    });
     expect(await getItem(env.DB, "itm-oats")).toMatchObject({ rfidUid: null });
 
     const typed = await postJson("/api/items/itm-oats/link", dashboardSession, {

@@ -58,7 +58,8 @@ export const deviceScanSchema = z.object({
 });
 
 const linkFieldsSchema = z.object({
-  rfidUid: z.union([rfidUidSchema, z.null()]).optional(),
+  // Not a union, which would replace the reason for a refusal with "Invalid input".
+  rfidUid: rfidUidSchema.nullable().optional(),
   catalogProvider: z.union([z.string().trim().min(1).max(40), z.null()]).optional(),
   providerItemId: z.union([z.string().trim().min(1).max(160), z.null()]).optional(),
 });
