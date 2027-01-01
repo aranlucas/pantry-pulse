@@ -16,6 +16,8 @@ export const eventIdSchema = z
 
 export const rfidUidSchema = z
   .string()
+  // Separators are fine. Dropping a mistyped letter would link a tag that never scans.
+  .regex(/^[^g-z]*$/i, "RFID UID can contain only 0-9, A-F and separators")
   .transform((value) => value.replaceAll(/[^0-9a-f]/gi, "").toUpperCase())
   .pipe(
     z
@@ -56,7 +58,8 @@ export const deviceScanSchema = z.object({
 });
 
 const linkFieldsSchema = z.object({
-  rfidUid: z.union([rfidUidSchema, z.null()]).optional(),
+  // Not a union, which would replace the reason for a refusal with "Invalid input".
+  rfidUid: rfidUidSchema.nullable().optional(),
   catalogProvider: z.union([z.string().trim().min(1).max(40), z.null()]).optional(),
   providerItemId: z.union([z.string().trim().min(1).max(160), z.null()]).optional(),
 });

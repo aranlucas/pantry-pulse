@@ -785,6 +785,29 @@ describe("Pantry Pulse Worker", () => {
     expect(await eventCount()).toBe(0);
   });
 
+  it("refuses a mistyped RFID tag instead of linking what is left of it", async () => {
+    // The letter O for zero, twice: dropping both would still leave four whole bytes.
+    const response = await postJson("/api/items/itm-oats/link", dashboardSession, {
+      rfidUid: "O4 A1 B2 C3 DO",
+    });
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: "validation_error",
+        message: "rfidUid: RFID UID can contain only 0-9, A-F and separators",
+      },
+    });
+    expect(await getItem(env.DB, "itm-oats")).toMatchObject({ rfidUid: null });
+
+    const typed = await postJson("/api/items/itm-oats/link", dashboardSession, {
+      rfidUid: "04:a1-B2 c3",
+    });
+
+    expect(typed.status).toBe(200);
+    expect(await getItem(env.DB, "itm-oats")).toMatchObject({ rfidUid: "04A1B2C3" });
+  });
+
   it("does not recreate catalog references cleared during an unrelated metadata patch", async () => {
     await linkItem(env.DB, "itm-coffee", { catalogProvider: "grocer", providerItemId: "sku-1" });
     const paused = pausedBatch(env.DB);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { quantityCorrection } from "@/client/link-form";
+import { formFromItem, linkChanges, quantityCorrection } from "@/client/link-form";
 import { snapshotSchema } from "@/client/snapshot";
 import { pantrySnapshotSchema } from "@/shared/pantry";
 
@@ -119,6 +119,22 @@ describe("link form stock corrections", () => {
     for (const value of ["-1", "1.5", "invalid"]) {
       expect(() => quantityCorrection(value, 1)).toThrow("On hand must be a whole number");
     }
+  });
+});
+
+describe("link form changes", () => {
+  const [item] = workerSnapshot.items;
+  const form = formFromItem(item);
+
+  it("sends a cleared catalog link, and both halves when only one was edited", () => {
+    expect(linkChanges({ ...form, catalogProvider: "", providerItemId: " " }, item)).toMatchObject({
+      catalogProvider: null,
+      providerItemId: null,
+    });
+    expect(linkChanges({ ...form, providerItemId: "sku-2" }, item)).toMatchObject({
+      catalogProvider: "example-grocery",
+      providerItemId: "sku-2",
+    });
   });
 });
 

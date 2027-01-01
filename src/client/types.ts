@@ -7,14 +7,14 @@ export type {
   PantrySnapshot,
 } from "../shared/pantry";
 
-/** Matches Worker `dashboardLinkItemSchema` write fields. */
+/** Matches Worker `dashboardLinkItemSchema` write fields. An absent field is left as it is. */
 export type LinkItemInput = {
   rfidUid: string;
-  name: string;
-  unit: string;
+  name?: string;
+  unit?: string | null;
   onHand: number | null;
   expectedQuantity?: number;
-  target: number | null;
-  catalogProvider: string;
-  providerItemId: string;
+  target?: number | null;
+  catalogProvider?: string | null;
+  providerItemId?: string | null;
 };

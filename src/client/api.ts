@@ -210,16 +210,7 @@ export async function undoScan(eventId: string): Promise<void> {
 export async function linkItem(itemId: string, input: LinkItemInput): Promise<void> {
   await requestJson(`/api/items/${encodeURIComponent(itemId)}/link`, ignoredResponse, {
     method: "POST",
-    body: JSON.stringify({
-      rfidUid: input.rfidUid,
-      name: input.name,
-      unit: input.unit || null,
-      onHand: input.onHand,
-      expectedQuantity: input.expectedQuantity,
-      target: input.target,
-      catalogProvider: input.catalogProvider || null,
-      providerItemId: input.providerItemId || null,
-    }),
+    body: JSON.stringify(input),
   });
 }
 

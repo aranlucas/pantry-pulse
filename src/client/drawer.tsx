@@ -36,6 +36,18 @@ export function Drawer({
           onClose();
         }
       }}
+      onClose={(event) => {
+        // Browsers let a repeated Escape close a dialog even when its cancel was prevented.
+        if (event.currentTarget.open) {
+          return;
+        }
+
+        if (busy) {
+          event.currentTarget.showModal();
+        } else {
+          onClose();
+        }
+      }}
     >
       <button
         className="drawer-backdrop"

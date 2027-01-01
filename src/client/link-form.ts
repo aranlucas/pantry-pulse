@@ -62,3 +62,28 @@ export function quantityCorrection(
 
   return { onHand, expectedQuantity: originalQuantity ?? undefined };
 }
+
+/**
+ * The tag plus only what the form changed since it opened with `item`. Sending the
+ * rest would restore values that someone else has changed in the meantime.
+ */
+export function linkChanges(form: LinkFormState, item: InventoryItem): LinkItemInput {
+  const name = form.name.trim();
+  const unit = form.unit.trim();
+  const target = nullableInteger(form.target, "Target");
+  const catalogProvider = form.catalogProvider.trim() || null;
+  const providerItemId = form.providerItemId.trim() || null;
+
+  return {
+    ...quantityCorrection(form.onHand, item.quantity),
+    rfidUid: form.rfidUid.trim(),
+    ...(name !== item.name && { name }),
+    ...(unit !== item.unit && { unit: unit || null }),
+    ...(target !== item.targetQuantity && { target }),
+    // Provider and ID only make sense together, so a change to one sends both.
+    ...((catalogProvider !== item.catalogProvider || providerItemId !== item.providerItemId) && {
+      catalogProvider,
+      providerItemId,
+    }),
+  };
+}

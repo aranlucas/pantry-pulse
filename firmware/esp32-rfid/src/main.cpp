@@ -434,9 +434,16 @@ bool enqueueScan(const String& tag, const String& eventId, ScanMode selectedMode
 
 void processOutbox() {
   JsonArray events = outboxEvents();
-  if (events.isNull() || events.size() == 0 || !endpointConfigured) return;
+  if (!endpointConfigured) return;
 
   const unsigned long now = millis();
+  if (events.isNull() || events.size() == 0) {
+    // Keep the deadline current. After 24 idle days an old one would look like the
+    // future to the wrap-safe comparison below and hold new scans for weeks.
+    nextOutboxAttemptAt = now;
+    return;
+  }
+
   if (static_cast<long>(now - nextOutboxAttemptAt) < 0) return;
 
   JsonObject event = events[0];

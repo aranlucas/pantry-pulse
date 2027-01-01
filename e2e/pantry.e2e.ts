@@ -150,6 +150,94 @@ test("link a tag and correct stock atomically, retaining success if refresh fail
   await expect(browser.locator(".inventory-list")).toContainText("A1B2C3D4");
 });
 
+test("linking a tag keeps details that were changed elsewhere", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in").tap();
+  await screen.getByRole("button", "Link a tag").tap();
+  await screen.getByLabel("Pantry item").selectOption({ value: "itm-rice" });
+
+  // An assistant links the catalog and raises the target while the form is open.
+  const elsewhere = { catalogProvider: "example-grocery", providerItemId: "sku-rice", target: 4 };
+  expect(await post(browser, "/api/items/itm-rice/link", elsewhere)).toBe(200);
+
+  await screen.getByLabel("Tag UID").fill("DEADBEEF");
+  await screen.getByLabel("Unit").fill("sack");
+  await screen.getByRole("button", "Save item").tap();
+  await expect(browser.locator(".notice-success")).toContainText("Jasmine rice linked");
+
+  await screen.getByRole("button", "Link a tag").tap();
+  await screen.getByLabel("Pantry item").selectOption({ value: "itm-rice" });
+  await expect(screen.getByLabel("Tag UID")).toHaveValue("DEADBEEF");
+  await expect(screen.getByLabel("Unit")).toHaveValue("sack");
+  await expect(screen.getByLabel("Target")).toHaveValue("4");
+  await expect(screen.getByLabel("Catalog provider")).toHaveValue("example-grocery");
+  await expect(screen.getByLabel("Provider item ID")).toHaveValue("sku-rice");
+});
+
+test("a refused stock correction can be made again from the reopened link form", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in").tap();
+  await screen.getByRole("button", "Link a tag").tap();
+  await screen.getByLabel("Pantry item").selectOption({ value: "itm-coffee" });
+
+  const scanned = await post(browser, "/api/items/itm-coffee/adjust", {
+    eventId: `web-${crypto.randomUUID()}`,
+    delta: 1,
+  });
+
+  expect(scanned).toBe(200);
+  await screen.getByLabel("Tag UID").fill("A1B2C3D4");
+  await screen.getByLabel("On hand").fill("5");
+  await screen.getByRole("button", "Save item").tap();
+  await expect(screen.getByRole("alert")).toContainText("Inventory changed");
+  await screen.getByRole("button", "Cancel").tap();
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("2");
+
+  await screen.getByRole("button", "Link a tag").tap();
+  await screen.getByLabel("Pantry item").selectOption({ value: "itm-coffee" });
+  await screen.getByLabel("Tag UID").fill("A1B2C3D4");
+  await screen.getByLabel("On hand").fill("5");
+  await screen.getByRole("button", "Save item").tap();
+  await expect(browser.locator("#item-controls-itm-coffee output")).toHaveText("5");
+});
+
+test("Escape cannot hide a form whose save then fails", async ({ app, screen, browser }) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in").tap();
+  await screen.getByRole("button", "Link a tag").tap();
+  await screen.getByLabel("Pantry item").selectOption({ value: "itm-coffee" });
+  await screen.getByLabel("Tag UID").fill("A1B2C3D4");
+  const { promise: ready, resolve: entered } = Promise.withResolvers<void>();
+  const { promise: resumed, resolve: release } = Promise.withResolvers<void>();
+
+  await browser.route("**/api/items/itm-coffee/link", async (route) => {
+    entered();
+    await resumed;
+    await route.fulfill({ status: 409, json: { error: { message: "Tag already linked" } } });
+  });
+  await screen.getByRole("button", "Save item").tap();
+  await ready;
+
+  // Chromium ignores preventDefault on a repeated Escape.
+  await browser.keyboard.press("Escape");
+  await browser.keyboard.press("Escape");
+  await browser.keyboard.press("Escape");
+
+  release();
+  await expect(screen.getByRole("dialog")).toBeVisible();
+  await expect(screen.getByRole("alert")).toContainText("Tag already linked");
+  await screen.getByRole("button", "Cancel").tap();
+  await expect(screen.getByRole("dialog")).not.toBeVisible();
+});
+
 test("a delayed refresh cannot replace newer stock", async ({ app, screen, browser }) => {
   await app.open("/");
   await screen.getByRole("button", "Sign in").tap();

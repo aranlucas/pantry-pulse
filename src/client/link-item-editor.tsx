@@ -1,22 +1,18 @@
 import { runAction } from "./run-action";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { errorMessage } from "./format";
-import { formFromItem, nullableInteger, quantityCorrection } from "./link-form";
+import { formFromItem, linkChanges } from "./link-form";
 import { LinkTagDrawer } from "./link-tag-drawer";
 import type { InventoryItem, LinkItemInput } from "./types";
 
 type EditorProps = {
   items: InventoryItem[];
   onClose: () => void;
-  onSave: (itemId: string, input: LinkItemInput) => Promise<void>;
+  onSave: (item: InventoryItem, input: LinkItemInput) => Promise<void>;
 };
 
 function draftFor(item?: InventoryItem) {
-  return {
-    itemId: item?.id ?? "",
-    originalQuantity: item?.quantity ?? null,
-    form: formFromItem(item),
-  };
+  return { item, form: formFromItem(item) };
 }
 
 export function LinkItemEditor({ items, onClose, onSave }: EditorProps): ReactNode {
@@ -34,13 +30,13 @@ export function LinkItemEditor({ items, onClose, onSave }: EditorProps): ReactNo
       return;
     }
 
-    if (!draft.itemId) {
+    const { item, form } = draft;
+
+    if (!item) {
       setError("Choose a pantry item before linking a tag.");
 
       return;
     }
-
-    const { form } = draft;
 
     if (!form.rfidUid.trim()) {
       setError("Enter the RFID tag UID.");
@@ -52,15 +48,7 @@ export function LinkItemEditor({ items, onClose, onSave }: EditorProps): ReactNo
     setError(null);
 
     try {
-      await onSave(draft.itemId, {
-        ...quantityCorrection(form.onHand, draft.originalQuantity),
-        target: nullableInteger(form.target, "Target"),
-        rfidUid: form.rfidUid.trim(),
-        name: form.name.trim(),
-        unit: form.unit.trim(),
-        catalogProvider: form.catalogProvider.trim(),
-        providerItemId: form.providerItemId.trim(),
-      });
+      await onSave(item, linkChanges(form, item));
     } catch (cause) {
       setError(errorMessage(cause, "The tag could not be linked."));
     } finally {
@@ -71,7 +59,7 @@ export function LinkItemEditor({ items, onClose, onSave }: EditorProps): ReactNo
   return (
     <LinkTagDrawer
       items={items}
-      targetItemId={draft.itemId}
+      targetItemId={draft.item?.id ?? ""}
       form={draft.form}
       busy={busy}
       error={error}
